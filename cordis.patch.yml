@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-asset-migration
+      name: dsh-asset-migration
+      config: {}

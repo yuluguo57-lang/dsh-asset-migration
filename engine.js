@@ -1,0 +1,307 @@
+import * as fs from 'node:fs/promises'
+import path from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
+import { gzip, gunzip } from 'node:zlib'
+import { promisify } from 'node:util'
+const compress = promisify(gzip)
+const decompress = promisify(gunzip)
+import { scanFiles, validateFile } from './files.js'
+import { scanVirtual, validateVirtual, applyVirtual } from './virtual.js'
+import { validateScheduleAsset, scanSchedules, scheduleWorkspace, mapSchedule, scheduleAdapter, scheduleRow, scheduleDetails, applySchedule } from './schedules.js'
+import { scanWorkspaceAssets, validateWorkspaceAsset, workspaceRegistrationRow, applyWorkspaceAsset } from './workspace-registry.js'
+import { scanDependencies, validateDependency, checkDependencies, modelRoute } from './dependencies.js'
+import { scanProjectInstructions, validateProjectInstructions, stageProjectInstructions } from './project-instructions.js'
+import { scanMemory, validateMemory, reconnectGuidance } from './memory.js'
+import { listSourceWorkspaces, validateMapping, transformSessionItems, relocateSessionHeader } from './workspace.js'
+
+export const MAX_ARCHIVE = 128 * 1024 * 1024
+const MAX_RAW = 180 * 1024 * 1024
+const MAX_FILE = 64 * 1024 * 1024
+const MAX_ENTRIES = 12000
+export const categories = [
+ ['plugins','已安装插件','注册表插件的版本和启用状态；本地或非注册表来源须手动重装'],
+ ['workspaces','工作区列表','恢复侧栏中的工作区名称和登记；需指定新机上已有的目录，不复制项目内容'],
+ ['dependencies','使用依赖清单','仅记录 MCP 服务和 Agent 预设的标识；不复制命令、配置或凭据'],
+ ['instructions','工作区指导文件','已登记工作区根目录的 AGENTS.md / CLAUDE.md；只导入为待审阅的文本副本'],
+ ['sessions','对话记录','DSH 会话存档；旧工作区路径可能需重新映射'],
+ ['attachments','对话附件','本地附件对象；建议与对话一起迁移'],
+ ['deliverables','产出文件','已识别且仍存在的产出；不扫描整个工作区'],
+ ['skills','自定义 Skill','可识别的本地 Skill；只导入可信备份'],
+ ['settings','操作与界面配置','已验证可移植的用户设置'],
+ ['models','模型与接口配置','默认模型选择；不迁移接口配置、API Key 或登录态'],
+ ['appearance','背景与外观素材','聊天背景和受支持的自定义媒体'],
+ ['schedules','自动化任务','迁移未结束的任务定义；恢复后一律暂停，不迁移执行记录'],
+ ['memory','长期记忆','仅备份重连线索，不复制记忆库，也不修改目标配置'],
+]
+const warnings = ['备份未加密；对话、Skill、指导文件和其他文件可能含私人内容或你曾手动录入的密钥。请仅在可信设备之间传输。','不会打包独立凭据、登录态、缓存或运行时。Hindsight 需单独连接同一服务。','导入会话前请停止生成中的对话；完成后建议重启 DSH。不同工作区路径下，会话和文件引用可能需要手工对齐。']
+const has = (o,k) => Object.hasOwn(o,k)
+const hash = b => createHash('sha256').update(b).digest('hex')
+const pkg = o => o && typeof o === 'object' && !Array.isArray(o)
+const stable = v => JSON.stringify(v, (_,x) => pkg(x) ? Object.fromEntries(Object.entries(x).sort(([a],[b]) => a.localeCompare(b,'en'))) : x)
+const idOf = a => `${a.category}:${a.key}`
+const keyOf = a => idOf(a).normalize('NFC').toLowerCase()
+const absent = async (p) => { try { return await fs.lstat(p) } catch(e) { if(e.code==='ENOENT') return null; throw e } }
+function safeSegments(relative) {
+ if(typeof relative!=='string' || !relative || relative.length>800 || relative.includes('\\')) throw Error('不安全的相对路径')
+ const parts=relative.split('/')
+ for(const s of parts) if(!s || s==='.' || s==='..' || /[<>:"|?*\x00-\x1f]/.test(s) || /[. ]$/.test(s) || /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(s)) throw Error('不安全的文件路径')
+ return parts
+}
+async function safePath(root,relative,create=false) {
+ const parts=safeSegments(relative)
+ if(!path.isAbsolute(root)) throw Error('无效的资产根目录')
+ const parsed=path.parse(root)
+ const all=[...root.slice(parsed.root.length).split(path.sep).filter(Boolean),...parts]
+ let p=parsed.root
+ for(let i=0;i<all.length;i++) {
+   p=path.join(p,all[i]); const st=await absent(p)
+   if(!st) {
+     if(create && i<all.length-1) { await fs.mkdir(p,{mode:0o700}).catch(e=>{if(e.code!=='EEXIST')throw e}); const again=await fs.lstat(p); if(!again.isDirectory()||again.isSymbolicLink()) throw Error('拒绝链接路径') }
+   } else if(st.isSymbolicLink() || (i<all.length-1 && !st.isDirectory()) || (i===all.length-1 && (!st.isFile()||st.nlink>1))) throw Error('拒绝链接或非普通文件')
+ }
+ return p
+}
+function fileEntry(a) {
+ if(!pkg(a) || typeof a.key!=='string' || a.key.length>850 || typeof a.label!=='string' || a.label.length>900) throw Error('资产清单无效')
+ if(!categories.some(([id])=>id===a.category)) throw Error('未知资产类别')
+ if(a.kind==='file') {
+  safeSegments(a.relative);
+  if(!validateFile({category:a.category,key:a.key,label:a.label,relative:a.relative,root:a.root}))throw Error('资产目标不在可迁移白名单内')
+ }
+ else if(a.kind==='virtual') {
+  if(a.category==='schedules')validateScheduleAsset(a); else if(a.category==='workspaces')validateWorkspaceAsset(a); else if(a.category==='dependencies')validateDependency(a); else if(a.category==='instructions')validateProjectInstructions(a); else validateVirtual(a)
+ }
+ else throw Error('未知资产类型')
+ return a
+}
+function clean(a) {
+ const {kind,category,key,label}=a
+ return kind==='file'?{kind,category,key,label,relative:a.relative,root:a.root}:{kind,category,key,label,value:a.value}
+}
+async function regular(p,limit=MAX_FILE) {
+ const b=await absent(p)
+ if(!b) return null
+ if(!b.isFile()||b.isSymbolicLink()||b.nlink>1||b.size>limit) throw Error('文件不是普通文件，或过大')
+ const flags=await import('node:fs').then(x=>x.constants)
+ const file=await fs.open(p,flags.O_RDONLY | (process.platform==='win32'?0:flags.O_NOFOLLOW))
+ try {
+  const st=await file.stat(); const current=await absent(p); if(!st.isFile()||st.nlink>1||st.size>limit||!current?.isFile()||current.isSymbolicLink()||st.size!==b.size||st.mtimeMs!==b.mtimeMs||(process.platform!=='win32'&&(st.ino!==b.ino||st.dev!==b.dev))) throw Error('文件在读取前发生变化')
+  const bytes=Buffer.alloc(st.size); let offset=0
+  while(offset<bytes.length) { const r=await file.read(bytes,offset,bytes.length-offset,offset); if(!r.bytesRead)throw Error('文件在读取时发生变化'); offset+=r.bytesRead }
+  const after=await file.stat(); if(after.size!==st.size||after.mtimeMs!==st.mtimeMs)throw Error('文件在读取时发生变化'); return bytes
+ } finally { await file.close() }
+}
+async function replace(p,bytes,expected) {
+ const temp=path.join(path.dirname(p),`.asset-${randomUUID()}.tmp`)
+ try {
+  await fs.writeFile(temp,bytes,{flag:'wx',mode:0o600})
+  const old=await regular(p); if((old===null?null:hash(old))!==expected)throw Error('目标在预检后发生变化，请重新预检')
+  if(expected===null) await fs.copyFile(temp,p,(await import('node:fs')).constants.COPYFILE_EXCL)
+  else await fs.rename(temp,p)
+ } finally { await fs.rm(temp,{force:true}).catch(()=>{}) }
+}
+
+export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSchema}={}) {
+ async function findDeliverables() {
+  const service=ctx.get?.('sessionQuery') ?? ctx.sessionQuery
+  if(!service) return {items:[],notes:['当前 DSH 未提供会话查询接口；无法自动识别工作区产出。']}
+  const result=new Map(); const notes=[]
+  let records;try {records=await service.listSessions()} catch {return {items:[],notes:['无法读取会话索引；工作区产出未被盘点。']}}
+  if(records.length>200)notes.push('只盘点最近 200 条会话中的工作区产出。')
+  for(const r of records.slice(0,200)) {
+   if(!/^[a-zA-Z0-9_-]{4,150}$/.test(r.header?.id??'')||!r.header?.cwd||!path.isAbsolute(r.header.cwd))continue
+   try {
+    const s=await service.readSession(r.header.id)
+    for(const e of s.events) if(e.type==='deliverables/presented'&&Array.isArray(e.data?.files)) {
+     for(const f of e.data.files) {
+      if(typeof f.path!=='string'||!path.isAbsolute(f.path))continue
+      const original=path.relative(r.header.cwd,f.path).split(path.sep).join('/')
+      const segments=safeSegments(original)
+      if(segments.some(x=>x.startsWith('.')||/^(node_modules|credentials?|secrets?|private[-_]?keys?)$/i.test(x)))continue
+      const relative=`${r.header.id}/${hash(original).slice(0,12)}-${segments.at(-1)}`
+      const a={category:'deliverables',root:'deliverables',relative,key:`deliverables-${hash(`deliverables/${relative}`.normalize('NFC')).slice(0,24)}`,label:segments.at(-1),kind:'file',sourceRoot:r.header.cwd,sourceRelative:original}
+      try {fileEntry(a); const st=await absent(await safePath(a.sourceRoot,original));if(st?.isFile())result.set(keyOf(a),a)}catch{}
+     }
+    }
+   } catch {notes.push('有会话未能完全读取，部分产出可能未列出。')}
+  }
+  return {items:[...result.values()],notes:[...new Set(notes)]}
+ }
+ const sourcePath = a => a.sourceRoot ? safePath(a.sourceRoot,a.sourceRelative) : safePath(roots[a.root],a.relative)
+ async function catalog(includeDeliverables=true,includeMemory=true,includeSchedules=true,includeWorkspaces=true,includeDependencies=true,includeInstructions=true) {
+  const files=await scanFiles(roots,ctx)
+  const virtual=await scanVirtual(ctx,roots)
+  const found=includeDeliverables?await findDeliverables():{items:[],notes:[]}
+  const memory=includeMemory ? await scanMemory(roots,{configPath:memoryConfigPath}) : {items:[],notes:[]};
+  const tasks=includeSchedules?await scanSchedules(ctx):{items:[],notes:[]}
+   const workspaceAssets=includeWorkspaces||includeInstructions?scanWorkspaceAssets(ctx):[]
+   const instructions=includeInstructions?await scanProjectInstructions(workspaceAssets.map(a=>a.value.cwd)):{items:[],notes:[]}
+   const items=[], notes=[...found.notes,...memory.notes,...tasks.notes,...instructions.notes]; const seen=new Set()
+  for(const a of [...files.map(x=>({...x,kind:'file'})),...found.items,...memory.items,...tasks.items,...(includeWorkspaces?workspaceAssets:[]),...(includeDependencies?await scanDependencies(ctx):[]),...instructions.items.map(x=>({...x,kind:'virtual'})),...virtual.map(x=>({...x,kind:'virtual'}))]) {
+   try { fileEntry(a); if(seen.has(keyOf(a)))throw Error('资产标识重复'); seen.add(keyOf(a));
+    if(a.kind==='file') { const st=await absent(await sourcePath(a)); if(!st || st.size>MAX_FILE)throw Error('文件不可用或超过单件 64 MiB 限制'); a.bytes=st.size }
+    else a.bytes=Buffer.byteLength(stable(a.value));
+    items.push(a)
+   } catch { notes.push(`跳过不可移植或超限的资产：${a.label}`) }
+  }
+  return {items,notes}
+ }
+ const source = () => ({createdAt:new Date().toISOString(),platform:process.platform,profile:path.basename(roots.profile),dshVersion})
+ async function inventory() {
+  const {items,notes}=await catalog()
+  return {categories:categories.map(([id,label,description])=>{ const selected=items.filter(a=>a.category===id); return {id,label,description,count:selected.length,bytes:selected.reduce((sum,a)=>sum+a.bytes,0),unavailable:!selected.length,items:selected.map(a=>({id:idOf(a),label:a.label,bytes:a.bytes}))} }),warnings:[...warnings,...notes.slice(0,30)],maxArchiveBytes:MAX_ARCHIVE}
+ }
+ async function exportArchive(ids,itemIds) {
+  if(!Array.isArray(ids)||ids.some(x=>!categories.some(([id])=>id===x)) || (itemIds!==undefined&&!Array.isArray(itemIds)))throw Error('无效的导出选择')
+  const picked = a => ids.includes(a.category)||itemIds?.includes(idOf(a));
+  const {items,notes}=await catalog(picked({category:'deliverables',key:''}) || itemIds?.some(x=>typeof x==='string'&&x.startsWith('deliverables:')), picked({category:'memory',key:'memory:hindsight-reconnect'}), ids.includes('schedules') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('schedules:')), ids.includes('workspaces') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('workspaces:')), ids.includes('dependencies') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('dependencies:')), ids.includes('instructions') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('instructions:'))); const selected=items.filter(picked)
+  if(!selected.length)throw Error('请至少选择一项可迁移资产')
+  if(selected.length>MAX_ENTRIES||selected.reduce((sum,a)=>sum+a.bytes,0)>MAX_ARCHIVE)throw Error('本次选择太大，请分批导出')
+  const entries=[]; let total=0
+  for(const a of selected) {
+   const row=clean(a)
+   if(a.kind==='file') {
+    let bytes; try { bytes=await regular(await sourcePath(a)) } catch(e) { notes.push(`文件发生变化或不可读：${a.label}（${e.code??e.message}）`); continue }
+    if(!bytes){notes.push(`文件消失：${a.label}`);continue}
+    total+=bytes.length; row.data=bytes.toString('base64'); row.digest=hash(bytes)
+   } else total+=a.bytes
+   if(total>MAX_ARCHIVE)throw Error('本次选择太大，请分批导出')
+   entries.push(row)
+  }
+  if(!entries.length)throw Error(notes.at(-1)??'所选资产已不可用，请刷新盘点')
+  const created=source(); const raw=Buffer.from(JSON.stringify({format:'dsh-asset-migration',version:1,source:created,entries,notices:notes.slice(0,30)}))
+  if(raw.length>MAX_RAW)throw Error('备份索引超过上限，请分批导出')
+  const data=await compress(raw,{level:3}); if(data.length>MAX_ARCHIVE)throw Error('压缩包超过 128 MiB，请分批导出')
+  return {data,filename:`DSH-${created.createdAt.slice(0,10)}.dshpack`,warnings:[...warnings,...notes.slice(0,30)]}
+ }
+ async function unpack(data) {
+  let doc; try { doc=JSON.parse(await decompress(data,{maxOutputLength:MAX_RAW})) } catch {throw Error('备份损坏、不受支持或超出解压上限')}
+  if(doc?.format!=='dsh-asset-migration'||doc.version!==1||!pkg(doc.source)||!Array.isArray(doc.entries)||!doc.entries.length||doc.entries.length>MAX_ENTRIES)throw Error('不是受支持的 DSH 资产备份')
+  const selected=new Set(); const paths=new Set(); let bytes=0
+  const items=doc.entries.map(a=>{
+   fileEntry(a); const k=keyOf(a); if(selected.has(k))throw Error('备份有重复资产'); selected.add(k)
+   const row=clean(a)
+   if(a.kind==='file') {
+    const dest=`${a.root}/${a.relative}`.normalize('NFC').toLowerCase(); if(paths.has(dest))throw Error('备份有重复目标路径'); paths.add(dest)
+    if(typeof a.data!=='string'||a.data.length>Math.ceil(MAX_FILE/3)*4||typeof a.digest!=='string')throw Error('备份文件无效')
+    row.bytes=Buffer.from(a.data,'base64'); if(row.bytes.length>MAX_FILE||row.bytes.toString('base64')!==a.data||hash(row.bytes)!==a.digest)throw Error('备份文件校验失败'); row.digest=a.digest; bytes+=row.bytes.length
+   } else { row.digest=hash(stable(a.value)); bytes+=Buffer.byteLength(stable(a.value)) }
+   if(bytes>MAX_ARCHIVE)throw Error('解包后的资产超过上限')
+   return row
+  })
+  const src=Object.fromEntries(['createdAt','platform','profile','dshVersion'].map(k=>[k,typeof doc.source[k]==='string'?doc.source[k].slice(0,100):'']))
+  return {source:src,items,notices:Array.isArray(doc.notices)?doc.notices.slice(0,30).filter(x=>typeof x==='string').map(x=>x.slice(0,300)):[]}
+ }
+ async function plan(bundle) {
+  const adapter=bundle.items.some(a=>a.category==='schedules')?await scheduleAdapter(ctx,dshVersion,scheduleSchema):null
+   const wantsVirtual=bundle.items.some(a=>a.kind==='virtual'&&!['schedules','memory','workspaces','dependencies','instructions'].includes(a.category)); const map=new Map((wantsVirtual?await scanVirtual(ctx,roots):[]).map(a=>[keyOf(a),a]))
+  const projectsById=new Map()
+   const sessionPath=a=>/^sessions\/([^/]+)\/([^/]+)\//.exec(a.relative??'')
+   const record=(project,id)=>{id=id.toLowerCase(); const set=projectsById.get(id)??new Set(); set.add(project.toLowerCase()); projectsById.set(id,set)}
+   if(bundle.items.some(sessionPath)) {
+    const dir=path.join(roots.home,'sessions')
+    const list=p=>fs.readdir(p,{withFileTypes:true}).catch(e=>{if(e.code==='ENOENT')return [];throw e})
+    for(const p of await list(dir)) if(p.isDirectory()&&!p.isSymbolicLink()) {
+     for(const child of await list(path.join(dir,p.name))) if(child.isDirectory()||child.isSymbolicLink())record(p.name,child.name)
+    }
+    for(const a of bundle.items) {const m=sessionPath(a); if(m)record(m[1],m[2])}
+   }
+   const rows=[], registeredTargets=new Set()
+  for(const a of bundle.items) {
+   const row={a,id:idOf(a),localDigest:null,status:'new'}
+   const session=sessionPath(a)
+   if(session&&projectsById.get(session[2].toLowerCase())?.size>1) {row.status='blocked';row.reason='同一会话 ID 已出现在不同工作区'}
+   else if(a.category==='memory'||a.category==='dependencies') row.status='guidance'
+   else if(a.category==='workspaces') Object.assign(row,await workspaceRegistrationRow(ctx,a,registeredTargets))
+    else if(a.category==='schedules') Object.assign(row,scheduleRow(adapter,a))
+   else if(a.kind==='virtual') { const v=map.get(keyOf(a)); if(v){row.localDigest=hash(stable(v.value));row.localValue=v.value} }
+   else {
+    try { const p=await safePath(roots[a.root],a.relative); const b=await regular(p); if(b){row.localDigest=hash(b);row.localBytes=b.length} }
+    catch {row.status='blocked'}
+   }
+   if(row.localDigest)row.status=row.localDigest===a.digest?'same':'conflict'
+   rows.push(row)
+  }
+  return {rows,adapter}
+ }
+ const summarize = v => typeof v==='string'?v.slice(0,180):stable(v).slice(0,280)
+ async function preview(original, mapping) {
+  const workspaces=listSourceWorkspaces(original).workspaces.filter(w=>original.items.some(a=>a.relative?.startsWith(`sessions/${w.id}/`))).map(({itemKeys,...w})=>w)
+  const workspaceIndex=new Map(workspaces.map(w=>[w.id,w]));
+   for(const a of original.items) {
+    if(a.category==='workspaces') {
+      let w=workspaceIndex.get(a.key); if(!w){w={id:a.key,label:a.value.cwd,sessionCount:0};workspaces.push(w);workspaceIndex.set(a.key,w)}
+      w.label=a.value.cwd; w.registryTitle=a.value.title; continue
+     }
+     const sw=scheduleWorkspace(a); if(!sw)continue
+    if(!workspaceIndex.has(sw.id)){const w={id:sw.id,label:sw.cwd,sessionCount:0,taskCount:0}; workspaces.push(w);workspaceIndex.set(sw.id,w)}
+    const w=workspaceIndex.get(sw.id);w.label=sw.cwd;w.taskCount=(w.taskCount??0)+1
+   }
+   const mappings=validateMapping(mapping??[])
+  const known=new Set(workspaces.map(w=>w.id))
+  for(const [id,target] of mappings) {
+   if(!known.has(id)||!path.isAbsolute(target)||target.length>1000)throw Error('请选择有效的目标工作区绝对路径')
+   try { const real=await fs.realpath(target); if(!(await fs.stat(real)).isDirectory())throw Error(); mappings.set(id,real) } catch {throw Error('目标工作区不存在或不是目录：'+target)}
+  }
+  const items=[], destinations=new Set(), notices=[]; let relocated=0, failed=0, bytes=0
+  for(const before of original.items) {
+   let item=before.category==='workspaces'?{...before,target:mappings.get(before.key)}:mapSchedule(before,mappings)
+   const project=before.kind==='file'&&before.category==='sessions'?/^sessions\/([^/]+)\//.exec(before.relative)?.[1]:null
+   if(project&&mappings.has(project)) {
+    try {
+     const updated=await relocateSessionHeader(before,mappings.get(project))
+     item=transformSessionItems({items:[updated]},mappings).items[0]; fileEntry(item)
+     if(item.bytes!==before.bytes&&bytes+item.bytes.length>MAX_ARCHIVE)throw Error('重定位数据量超限；请分批迁移')
+     if(item.bytes!==before.bytes)bytes+=item.bytes.length
+     if(item!==before)relocated++
+    } catch(e) { item=before; failed++; if(notices.length<12)notices.push(`会话保留原目录：${before.label}（${e.message}）`) }
+   }
+   const identity=item.kind==='file'?`${item.root}/${item.relative}`.normalize('NFC').toLowerCase():keyOf(item)
+   if(destinations.has(identity))throw Error('工作区映射产生同一个目标文件，请调整映射')
+   destinations.add(identity);items.push(item)
+  }
+  const bundle=mappings.size?{...original,items}:original
+  const {rows}=await plan(bundle); const counts={new:0,same:0,conflict:0,blocked:0,guidance:0}; for(const r of rows)counts[r.status]++
+  const availableSessions=new Set(rows.filter(r=>['new','same'].includes(r.status)).map(r=>/^sessions\/[^/]+\/([^/]+)\//.exec(r.a.relative??'')?.[1]).filter(Boolean))
+   const schedules=[]
+   for(const r of rows)if(r.a.category==='schedules')schedules.push(await scheduleDetails(r.a,r,ctx,availableSessions))
+   const dependencies=await checkDependencies(ctx,bundle.items.filter(a=>a.category==='dependencies'))
+   const models=bundle.items.filter(a=>a.category==='models').map(a=>({provider:a.value.provider,model:a.value.model,status:modelRoute(ctx,a.value.provider)}))
+   const instructions=bundle.items.filter(a=>a.category==='instructions').map(a=>({id:idOf(a),filename:a.value.filename,source:a.value.sourceCwd}))
+   return {rows,bundle,public:{source:bundle.source,workspaces,dependencies,models,instructions,registrations:rows.filter(r=>r.a.category==='workspaces').map(r=>({id:r.id,title:r.a.value.title,target:r.workspaceTarget,status:r.status,reason:r.reason})),schedules,relocated,failed,mapping:Object.fromEntries(mappings),counts,guidance:rows.filter(r=>r.a.category==='memory').flatMap(r=>reconnectGuidance(r.a)),conflicts:rows.filter(r=>r.status==='conflict').map(r=>({id:r.id,category:r.a.category,label:r.a.label,local:r.a.kind==='virtual'?summarize(r.localValue):`${r.localBytes} B · ${r.localDigest.slice(0,12)}`,incoming:r.a.kind==='virtual'?summarize(r.a.value):`${r.a.bytes.length} B · ${r.a.digest.slice(0,12)}`})),warnings:[...warnings,...(bundle.source.dshVersion&&dshVersion&&bundle.source.dshVersion!==dshVersion?[`源 DSH ${bundle.source.dshVersion}，目标 DSH ${dshVersion}；请优先在相同版本恢复，插件仍由目标 DSH 检查兼容性。`]:[]),...(bundle.notices??[]),...notices,...rows.filter(r=>r.status==='blocked').slice(0,20).map(r=>`目标不可安全写入：${r.a.label}`)]}}
+ }
+ async function apply(bundle,previous,choices,allowPlugins) {
+  if(!pkg(choices)||typeof allowPlugins!=='boolean')throw Error('请先确认导入选项')
+  const {rows:now,adapter}=await plan(bundle); if(now.some((r,i)=>r.localDigest!==previous[i]?.localDigest||r.status!==previous[i]?.status||r.workspaceTarget!==previous[i]?.workspaceTarget))throw Error('目标状态已变化，请重新预检')
+  for(const r of now) if(r.status==='conflict'&&has(choices,r.id)&&!['local','incoming'].includes(choices[r.id]))throw Error('无效的冲突选项')
+  const work=now.filter(r=>r.status==='new'||r.status==='conflict'&&has(choices,r.id)&&choices[r.id]==='incoming'); let skipped=now.length-work.length, applied=0, restartRequired=false, pausedSchedules=0; const notes=[]
+  const written=[]; const recovery=`migration-recovery/${randomUUID()}`
+  try {
+   for(const r of work.filter(x=>x.a.kind==='file')) {
+    const a=r.a; const p=await safePath(roots[a.root],a.relative,true); const old=await regular(p)
+    if((old===null?null:hash(old))!==r.localDigest)throw Error('目标在预检后发生变化，请重新预检')
+    if(old!==null){const ticket=await safePath(roots.home,`${recovery}/${a.root}/${a.relative}`,true);await fs.writeFile(ticket,old,{flag:'wx',mode:0o600})}
+    await replace(p,a.bytes,r.localDigest); written.push({p,old,digest:a.digest}); applied++; restartRequired=true
+   }
+  } catch(e) {
+   let failed=0
+   for(const x of written.reverse())try { if(x.old) await replace(x.p,x.old,x.digest); else {const current=await regular(x.p);if(current&&hash(current)===x.digest)await fs.unlink(x.p); else if(current)failed++} } catch {failed++}
+   if(failed)throw Error(`文件导入未完成且 ${failed} 项自动回退失败；可在 DSH 数据目录 ${recovery} 检查原件。`)
+   throw e
+  }
+  for(const r of work.filter(x=>x.a.category==='workspaces').reverse()) {
+    try {const result=await applyWorkspaceAsset(ctx,r.a,r.workspaceTarget); if(result.applied)applied++; else {skipped++;notes.push(`${r.a.label}：${result.warning}`)}}
+    catch {skipped++;notes.push(`未能恢复工作区登记：${r.a.label}`)}
+   }
+   for(const {a} of work.filter(x=>x.a.kind==='virtual'&&x.a.category!=='workspaces').sort((a,b)=>Number(b.a.category==='plugins')-Number(a.a.category==='plugins'))) {
+   if(a.category==='plugins'&&!allowPlugins){skipped++;notes.push(`未授权插件变更：${a.label}`);continue}
+   if(a.category==='models'&&modelRoute(ctx,a.value.provider)!=='registered'){skipped++;notes.push(`保留本机默认模型：无法确认供应商 ${a.value.provider} 已注册；请先在新机配置并检查登录，再重新导入。`);continue}
+    try {const r=a.category==='instructions'?await stageProjectInstructions(roots.home,a):a.category==='schedules'?await applySchedule(ctx,adapter,a):await applyVirtual(ctx,a,{allowPlugins}); if(r.applied&&a.category==='schedules')pausedSchedules++; if(r.applied)applied++; else skipped++; if(r.warning)notes.push(`${a.label}：${r.warning}`); restartRequired ||= !!r.restartRequired }
+   catch {skipped++;notes.push(`资产未能应用：${a.label}`)}
+  }
+  const dependencies=await checkDependencies(ctx,bundle.items.filter(a=>a.category==='dependencies'))
+   const models=bundle.items.filter(a=>a.category==='models').map(a=>({provider:a.value.provider,model:a.value.model,status:modelRoute(ctx,a.value.provider)}))
+   return {applied,skipped,pausedSchedules,dependencies,models,warnings:notes,restartRequired,...(written.some(x=>x.old!==null)?{rollbackId:recovery}:{})}
+ }
+ return {inventory,exportArchive,unpack,preview,apply}
+}

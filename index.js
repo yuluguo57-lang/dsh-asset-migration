@@ -1,0 +1,128 @@
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { SCHEDULE_RUNTIME } from './schedules.js'
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { randomUUID } from 'node:crypto'
+import { makeEngine, MAX_ARCHIVE } from './engine.js'
+
+// Only always-present services are declared statically. Cordis marks a fiber
+// pending when any injected service is missing, so optional services are read
+// lazily via ctx.get() below instead of listed here.
+export const inject = ['connection', 'pluginManager']
+const ROUTE = '/api/asset-migration'
+const CHUNK = 256 * 1024
+const TTL = 20 * 60 * 1000
+const LIMIT = 2
+const failure = message => ({ ok: false, error: { code: 'asset-migration/error', message, details: {} } })
+
+export function createHandler(engine) {
+ const jobs = new Map(); let busy = false; let closed = false
+ const dispose = () => { closed = true; jobs.clear() }
+ const sweep = () => { const t = Date.now(); for (const [id, j] of jobs) if (!j.running && t - j.time > TTL) jobs.delete(id) }
+ const add = job => { if (closed) throw Error('插件正在卸载'); if (jobs.size >= LIMIT) throw Error('请先完成或取消其他备份操作'); const id = randomUUID(); jobs.set(id, { ...job, time: Date.now() }); return id }
+ async function dispatch(p) {
+  if (!p || typeof p !== 'object' || Array.isArray(p)) throw Error('无效请求')
+  sweep()
+  if (p.action === 'inventory') return engine.inventory()
+  if (p.action === 'begin') {
+   if (!Number.isSafeInteger(p.size) || p.size <= 0 || p.size > MAX_ARCHIVE) throw Error('备份大小必须在 1 字节至 128 MiB 之间')
+   return { token: add({ type: 'import', size: p.size, offset: 0, chunks: [] }) }
+  }
+  if (p.action === 'export') {
+   if (jobs.size >= LIMIT) throw Error('请先完成或取消其他备份操作')
+   const x = await engine.exportArchive(p.categories, p.itemIds); const token = add({ type: 'export', data: x.data })
+   return { token, size: x.data.length, filename: x.filename, warnings: x.warnings }
+  }
+  const j = jobs.get(p.token)
+  if (!j) throw Error('备份操作不存在或已过期，请重试')
+  j.time = Date.now()
+  if (p.action === 'discard') { jobs.delete(p.token); return {} }
+  if (p.action === 'read' && j.type === 'export') {
+   if (!Number.isSafeInteger(p.offset) || p.offset < 0 || p.offset >= j.data.length) throw Error('下载位置无效')
+   const end = Math.min(j.data.length, p.offset + CHUNK)
+   return { data: j.data.subarray(p.offset, end).toString('base64'), nextOffset: end }
+  }
+  if (p.action === 'upload' && j.type === 'import' && !j.bundle) {
+   if (j.offset !== p.offset || typeof p.data !== 'string' || p.data.length > Math.ceil(CHUNK / 3) * 4) throw Error('上传片段位置或大小无效')
+   const b = Buffer.from(p.data, 'base64'); if (!b.length || b.length > CHUNK || b.toString('base64') !== p.data || j.offset + b.length > j.size) throw Error('上传片段无效')
+   j.offset += b.length; j.chunks.push(b); return { nextOffset: j.offset }
+  }
+  if (p.action === 'preview' && j.type === 'import' && j.offset === j.size) {
+   if (!j.bundle) { j.bundle = await engine.unpack(Buffer.concat(j.chunks, j.size)); j.chunks = [] }
+   j.rows = null; j.previewId = null
+   const r = await engine.preview(j.bundle, p.mapping)
+   j.rows = r.rows; j.plannedBundle = r.bundle ?? j.bundle; j.previewId = randomUUID()
+   return { token: p.token, previewId: j.previewId, ...r.public }
+  }
+  if (p.action === 'apply' && j.type === 'import' && j.rows) {
+   if (p.previewId !== j.previewId) throw Error('预检已更新，请重新检查导入方案')
+   if (p.trust !== true) throw Error('请确认备份来源可信')
+   j.running = true
+   try { const r = await engine.apply(j.plannedBundle, j.rows, p.choices, p.allowPlugins); jobs.delete(p.token); return r } finally { j.running = false }
+  }
+  throw Error('备份操作顺序不正确')
+ }
+ const handle = async p => {
+  if (closed) return failure('插件正在卸载')
+  if (busy) return failure('迁移操作正在执行，请稍后重试')
+  busy = true
+  try { return { ok: true, value: await dispatch(p) } } catch (e) { return failure(e instanceof Error ? e.message : '迁移操作未能完成') } finally { busy = false }
+ }
+ // Exact fetch route on the shared /api channel. The Gateway owns the single
+ // intercept('/api') slot, so a fetch route is the supported extension point.
+ const fetch = async request => {
+  if (request.method !== 'POST') return new Response('method not allowed', { status: 405 })
+  if (request.headers.get('sec-fetch-site') === 'cross-site') return new Response(null, { status: 403 })
+  if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return new Response(null, { status: 415 })
+  let payload
+  try {
+   const text = await request.text()
+   if (text.length > 4 * 1024 * 1024) return new Response(null, { status: 413 })
+   payload = JSON.parse(text)
+  } catch {
+   return Response.json(failure('请求体不是有效 JSON'), { status: 400 })
+  }
+  const result = await handle(payload)
+  return Response.json(result)
+ }
+ return { dispose, handle, fetch }
+}
+
+export async function apply(ctx) {
+ const home = path.resolve(process.env.DSH_HOME || path.join(homedir(), '.dsh'))
+ const profile = path.resolve(process.env.DSH_PROFILE_DIR || path.join(home, 'profiles', process.env.DSH_PROFILE || 'desktop'))
+ const roots = { home, profile, agents: path.join(homedir(), '.agents'), deliverables: path.join(home, 'migration-deliverables') }
+ // The sandbox only permits property access to declared services; ctx.get()
+ // may look up any present service without declaring it. Resolve optional
+ // services lazily so a missing provider cannot park this plugin.
+ const optional = name => { try { return ctx.get?.(name) } catch { return undefined } }
+ const engineCtx = {
+  get: optional,
+  pluginManager: ctx.pluginManager,
+  get settings() { return optional('settings') },
+  get agentDefaultModel() { return optional('agentDefaultModel') },
+  emit: name=>ctx.emit(name),
+   get sessionQuery() { return optional('sessionQuery') },
+ }
+ let dshVersion = ''
+ try {
+  const manifest = JSON.parse(readFileSync(path.join(process.env.DSH_INSTALL_DIR, 'package.json'), 'utf8'))
+  if (manifest.name === '@deepseek-ai/dsh' && /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/.test(manifest.version)) dshVersion = manifest.version
+ } catch {}
+ let scheduleSchema
+  if(dshVersion===SCHEDULE_RUNTIME) try {
+   const file=path.join(path.dirname(process.env.DSH_INSTALL_DIR),'dsh-schedule','lib','index.js')
+   scheduleSchema=(await import(pathToFileURL(file).href)).scheduleDomain?.tables?.tasks?.valueSchema
+  } catch {}
+  const handler = createHandler(makeEngine(engineCtx, roots, { dshVersion,scheduleSchema }))
+ ctx.effect(() => {
+  const unregister = ctx.connection.fetch.register({
+   path: ROUTE,
+   methods: ['POST'],
+   requestBody: 'buffered',
+   fetch: handler.fetch,
+  })
+  return async () => { handler.dispose(); await unregister() }
+ }, 'dsh-asset-migration: fetch route')
+}

@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "title": "Asset migration",
+    "description": "Back up or restore selected DSH assets from the sidebar. Review conflicts before applying changes. Credentials are not copied."
+  },
+  "import.memory": "Reconnect Hindsight (guidance only; no settings changed)",
+  "import.keepDefault": "Existing items are kept unless you choose Use backup.",
+  "import.workspaces": "Session workspaces (optional)",
+  "import.workspacesHint": "Leave blank if the path is unchanged. Otherwise enter an existing absolute workspace path on this device and refresh the preview. Absolute links in history are not rewritten.",
+  "import.recheck": "Refresh preview",
+  "import.relocated": "{n} relocated; {f} kept at the original location."
+}

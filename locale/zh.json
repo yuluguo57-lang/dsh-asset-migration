@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "title": "资产迁移",
+    "description": "从左侧栏分类备份或恢复 DSH 资产。先预检，再决定如何解决冲突；不会复制登录凭据。"
+  },
+  "import.memory": "Hindsight 重连指引（仅供参考，不写入配置）",
+  "import.keepDefault": "默认保留新设备现有内容；只有选「使用备份」才会覆盖。",
+  "import.workspaces": "会话工作区（可选）",
+  "import.workspacesHint": "目录没变可以留空。若路径不同，请填写新设备上已存在的工作区绝对路径，然后更新预检。旧附件或产出中的绝对链接不会改写。",
+  "import.recheck": "更新预检",
+  "import.relocated": "可重定位 {n} 项；保留原位置 {f} 项。"
+}
