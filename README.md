@@ -33,3 +33,15 @@
 - Hindsight 仅可选备份已发现的服务器地址和 bank 标识，用于在新机预检中提示如何重连；不导出 API Key 或记忆内容，不改写目标机设置。新机需使用有权访问同一 bank 的账号或凭据。
 - 仅导入你信任的备份。备份中含有用户内容，无法保证不含你手工写进对话、附件、指导文件或 Skill 的敏感信息。单项上限 64 MiB、备份上限 128 MiB；大批数据请分批。
 - 被覆盖文件的导入前副本保存在 DSH 数据目录下 `migration-recovery/<导入编号>`。插件和独立设置操作不纳入文件回退。
+
+## 一键发版
+
+维护者可以使用仓库根目录的 `release.ps1` 发布新版本。它会先检查工作区、版本号、标签和 GitHub 登录，运行 `node --test`，打包 `.tgz`，然后推送 tag 并创建带安装包的 Release。
+
+发版前请先更新 `package.json` 的版本号并提交。Windows 若禁止运行 `.ps1`，可用：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\release.ps1 -Notes "本次更新说明"
+```
+
+加 `-DryRun` 只检查、测试、打包，不发布；同一版本重复发布需显式加 `-Force`，它会删除旧的远端 Release 和 tag，请谨慎使用。
