@@ -47,7 +47,7 @@
 
 ## 一键发版
 
-维护者可以使用仓库根目录的 `release.ps1` 发布新版本。它会先检查工作区、版本号、标签和 GitHub 登录，运行 `node --test`，打包 `.tgz`，然后推送 tag 并创建带安装包的 Release。
+维护者可以使用仓库根目录的 `release.ps1` 发布新版本。它会先检查工作区、版本号、标签和 GitHub 登录，运行 `node --test`，打包 `.tgz`，提交待提交的改动，推送 `main` 与 tag，再创建带安装包的 Release。
 
 发版前请先更新 `package.json` 的版本号并提交。Windows 若禁止运行 `.ps1`，可用：
 
@@ -55,4 +55,9 @@
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\release.ps1 -Notes "本次更新说明"
 ```
 
-加 `-DryRun` 只检查、测试、打包，不发布；同一版本重复发布需显式加 `-Force`，它会删除旧的远端 Release 和 tag，请谨慎使用。
+`git push` 连不上 github.com（例如 443 被拦、公司网络）时，脚本会自动改用 GitHub 的 Git Data REST API，通过 `gh` 的 token 逐字节重放本地提交、annotated tag 与 Release，远端提交 SHA 和本地保持一致，不需要手工干预。相关参数：
+
+- `-DryRun`：只检查、测试、打包，不提交不发布。
+- `-Force`：同一版本重复发布，会先删掉旧的远端 Release 和 tag，主要用于发错版本时重来。
+- `-SelfTest`：用一次性分支和一次性 tag 演练整条 API 通道，随后自动删除，不碰 `main`、正式 tag 和 Release。
+- `-ApiOnly`：跳过 `git push`，直接走 REST API，适合已知网络必拦 443 的环境。
