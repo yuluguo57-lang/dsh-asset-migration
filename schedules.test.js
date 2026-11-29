@@ -36,7 +36,14 @@ test('automation round trip writes paused only; maps workspace, preserves rule, 
  const row=[...rows.values()][0];assert.equal(row.status,'paused');assert.equal(row.pendingDelivery,undefined);assert.equal(row.lastDelivery,undefined);assert.deepEqual(row.deliveryHistory.records,[]);assert.equal(row.target.create.cwd,canonical);assert.deepEqual(events,['schedule/changed'])
  assert.equal((await to.preview(bundle)).public.counts.same,1)
  rows.set(base.id,source);const duplicate=await to.preview(bundle);assert.equal((await to.apply(duplicate.bundle,duplicate.rows,{},false)).pausedSchedules,0);assert.equal(rows.get(base.id),source)
- const other=makeEngine(ctx,roots,{dshVersion:'0.2.3',scheduleSchema:nativeSchema??mockSchema});assert.equal((await other.preview(bundle)).public.counts.blocked,1)
+ const other=makeEngine(ctx,roots,{dshVersion:'0.2.3',scheduleSchema:nativeSchema??mockSchema})
+ const blocked=await other.preview(bundle); assert.equal(blocked.public.counts.blocked,1)
+ assert.equal(blocked.public.blocked[0].category,'schedules')
+ assert.equal(blocked.public.blocked[0].reasonCode,'schedule-version')
+ const noWrites=await other.apply(blocked.bundle,blocked.rows,{},false)
+ assert.equal(noWrites.applied,0); assert.deepEqual(noWrites.issues,blocked.public.blocked)
+ const unavailable=await makeEngine(ctx,roots,{dshVersion:SCHEDULE_RUNTIME}).preview(bundle)
+ assert.equal(unavailable.public.blocked[0].reasonCode,'schedule-unavailable')
 })
 
 test('automation assets reject execution state and fields outside the allowlist',()=>{

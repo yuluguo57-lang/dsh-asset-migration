@@ -14,25 +14,44 @@ window.__ModuleLoader__.load({
       panel: '资产迁移', title: '资产迁移', subtitle: '在这台设备导出可移植资产，或在新设备导入备份。备份不加密，请仅在可信设备之间传输。',
       'tab.export': '导出备份', 'tab.import': '导入备份',
       'export.loading': '正在盘点本设备资产…', 'export.retry': '重试', 'export.loadError': '盘点失败：',
-      'export.title': '选择要导出的资产', 'export.desc': '按类别勾选，或展开某类别后只勾选部分条目。',
+      'export.title': '选择要导出的资产', 'export.desc': '可搜索类别或条目；点类别名称展开，勾选要迁移的内容。共 13 类，含自动化任务。',
       'export.all': '全选', 'export.none': '清空', 'export.run': '导出并下载备份',
       'export.busy': '正在读取资产…', 'export.empty': '请至少选择一项资产', 'export.done': '已开始下载：{name}',
       'export.selected': '已选 {n} 项 · 约 {size}', 'export.expand': '展开条目', 'export.collapse': '收起条目',
+      'export.search': '搜索类别或条目', 'export.results': '{n} 类 · {m} 项可用', 'export.resultsEmpty': '没有匹配的类别或条目', 'export.sticky': '已固定在底部，滚动时也能导出', 'export.selectCategory': '选择或取消分类：{name}', 'export.scroll': '资产分类列表，可滚动查看全部 13 类',
       'export.unavailable': '当前无可迁移条目', 'export.warn': '备份提示：',
       'export.badChunk': '读取备份时收到无效的片段位置', 'export.sizeMismatch': '下载大小与备份声明不一致',
       'export.handoff': '备份文件已生成并保存到下载目录。请把它复制到新设备，再切换到「导入备份」完成导入。',
       'export.toImport': '切换到导入备份',
-      'import.title': '从备份导入', 'import.desc': '选择备份文件，先预检差异，再决定每一项冲突如何处理。',
+      'import.scroll': '导入详情，可上下滚动',
+      'import.noneReady': '目前没有可以写入的项目', 'import.ready': '待导入 {n} 项',
+      'import.noneNext': '本机尚未修改。查看下方原因；解决后更新预检，或换一份备份。',
+      'import.sameNext': '相同内容已经在本机，不需要重复导入。',
+      'import.conflictNext': '如需使用备份版本，请在下方选择；默认保留本机。',
+      'import.noWrites': '没有写入任何资产', 'import.partial': '部分资产已导入',
+      'import.next': '下一步', 'import.original': '沿用旧路径', 'import.localFolder': '这台电脑上的项目文件夹',
+      'import.pathExample': '粘贴完整文件夹路径', 'import.pathDirty': '路径已修改，请先更新预检。',
+      'import.pathNext': '如果要恢复工作区入口，请指定一个本机已存在的文件夹，再点「更新预检」。',
+      'import.scheduleNext': '这是自动化兼容问题，填写路径不能解决。请核对目标 DSH 版本和更新后的插件；若仍被跳过，可在「自动化」里手动重建，确认后再启用。',
+      'import.ruleNext': '目标版本不接受这条定时规则。请在「自动化」里手动重建，并核对时区及执行目标。',
+      'import.genericNext': '不会覆盖本机。请核对对应资产或本机目录；调整后重新预检。',
+      'import.mapFor': '旧电脑上的路径：{path}', 'import.guidanceNext': '以下是使用指引，不会自动修改本机。',
+      'import.closePreview': '选择其他备份', 'import.checking': '正在更新预检…',
+      'import.title': '从备份导入', 'import.desc': '上传备份后先看自动跳过的项目，再对冲突做选择，最后确认导入。',
       'import.pick': '选择备份文件（.dshpack）', 'import.selected': '已选择：{name}（{size}）',
       'import.max': '文件必须在 1 字节至 {max} 之间', 'import.upload': '上传并预检',
       'import.uploading': '正在上传…', 'import.progress': '上传进度 {n}%', 'import.cancel': '取消并放弃本次操作',
       'import.bulkLocal': '冲突项全部保留本地', 'import.bulkIncoming': '冲突项全部使用备份',
       'import.disabledReason': '尚不能确认导入：',
       'import.previewTitle': '预检结果', 'import.source': '备份来源：{profile} · {platform} · {created}',
-      'import.new': '新增 {n}', 'import.same': '相同 {n}', 'import.conflict': '冲突 {n}', 'import.blocked': '受阻 {n}',
-      'import.conflicts': "冲突项", 'import.noConflicts': '没有冲突项，可以直接导入。',
+      'import.new': '新增 {n}', 'import.same': '相同 {n}', 'import.conflict': '待选择 {n}', 'import.blocked': '自动跳过 {n}',
+      'import.conflicts': "需要你选择", 'import.noConflicts': '没有需要选择的冲突项。',
+      'import.help': '先检查备份；确认之前不会写入本机。', 'import.step1': '① 先看问题', 'import.step2': '② 再做选择', 'import.step3': '③ 确认导入',
+      'import.blockedHelp': '以下项目无法安全导入，已自动跳过，不需要你处理。', 'import.blockedNone': '没有自动跳过的项目。',
+      'import.noticeOther': '其他说明（可展开）', 'import.noticeSkipped': '备份中未包含的项目（无需处理）',
+      'import.action': '处理方式', 'import.actionHelp': '只有同名资产才会出现在这里。选择「保留本机」或「使用备份」，未选择时默认保留本机。',
       'import.keepLocal': '保留本地', 'import.useIncoming': '使用备份', 'import.needChoices': '还有 {n} 项冲突未做选择',
-      'import.trust': '我确认此备份来自可信设备', 'import.trustHint': '备份可能包含私人内容或曾手动录入的密钥。',
+      'import.trust': '我确认此备份来自可信设备', 'import.trustHint': '用于防止误导入陌生文件；这不会自动登录或恢复账号。',
       'import.allowPlugins': '允许修改已安装插件', 'import.pluginsHint': '插件变更可能触发 npm 安装或版本变化；不勾选则跳过。',
       'import.apply': '确认导入', 'import.applying': '正在导入…', 'import.needTrust': '请先确认备份来源可信',
       'import.resultTitle': '导入完成', 'import.applied': '已应用 {n} 项', 'import.skipped': '跳过 {n} 项',
@@ -48,8 +67,8 @@ window.__ModuleLoader__.load({
       "import.scheduleTarget.new_once": "固定使用一个新会话",
       "import.scheduleTarget.session": "关联已有会话",
       "import.pausedSchedules": "已导入并暂停 {n} 个自动化任务。",
-      "import.workspaces": "工作区（可选）",
-      "import.workspacesHint": "请填写本机已存在的绝对路径，再更新预检。恢复工作区登记时，即使路径相同也要填；只迁移会话且路径未改可留空。不会复制项目目录或改写历史链接。",
+      "import.workspaces": "旧项目在这台电脑上放哪儿？",
+      "import.workspacesHint": "这里只关联现有文件夹，不复制项目文件。换了位置，或想恢复侧栏的工作区入口，才需要指定位置；路径相同可点「沿用旧路径」。",
        "import.registry": "工作区侧栏登记",
        "import.registry.new": "将新增",
        "import.registry.same": "已登记，保留本机名称",
@@ -73,25 +92,44 @@ window.__ModuleLoader__.load({
       panel: 'Asset migration', title: 'Asset migration', subtitle: 'Export portable assets here, or import a backup on a new device. Backups are not encrypted — transfer only between trusted devices.',
       'tab.export': 'Export', 'tab.import': 'Import',
       'export.loading': 'Scanning this device…', 'export.retry': 'Retry', 'export.loadError': 'Scan failed: ',
-      'export.title': 'Choose assets to export', 'export.desc': 'Check whole categories, or expand a category to pick individual items.',
+      'export.title': 'Choose assets to export', 'export.desc': 'Search categories or items; click a category name to expand it. All 13 categories include scheduled tasks.',
       'export.all': 'Select all', 'export.none': 'Clear', 'export.run': 'Export & download',
       'export.busy': 'Reading assets…', 'export.empty': 'Select at least one asset', 'export.done': 'Download started: {name}',
       'export.selected': '{n} selected · about {size}', 'export.expand': 'Expand', 'export.collapse': 'Collapse',
+      'export.search': 'Search categories or items', 'export.results': '{n} categories · {m} items available', 'export.resultsEmpty': 'No matching categories or items', 'export.sticky': 'Pinned to the bottom; export stays reachable while scrolling', 'export.selectCategory': 'Select or clear category: {name}', 'export.scroll': 'Asset categories, scroll to see all 13',
       'export.unavailable': 'Nothing portable here', 'export.warn': 'Backup note: ',
       'export.badChunk': 'Invalid chunk offset while reading backup', 'export.sizeMismatch': 'Downloaded size does not match the backup',
       'export.handoff': 'The backup file has been downloaded. Copy it to the new device, then switch to the Import tab to finish.',
       'export.toImport': 'Go to Import',
-      'import.title': 'Import from a backup', 'import.desc': 'Pick a backup file, review the differences, then decide each conflict.',
+      'import.scroll': 'Import details, scroll for more',
+      'import.noneReady': 'Nothing is ready to write', 'import.ready': '{n} ready to import',
+      'import.noneNext': 'Nothing has changed. Review the reasons below, then refresh the preview or choose another backup.',
+      'import.sameNext': 'Identical items already exist here. No import is needed.',
+      'import.conflictNext': 'Choose Use backup below if you want to replace a local item; local copies are kept by default.',
+      'import.noWrites': 'No assets were written', 'import.partial': 'Some assets were imported',
+      'import.next': 'Next step', 'import.original': 'Use old path', 'import.localFolder': 'Project folder on this computer',
+      'import.pathExample': 'Paste the full folder path', 'import.pathDirty': 'The path changed. Refresh the preview first.',
+      'import.pathNext': 'To restore the workspace shortcut, specify an existing local folder and refresh the preview.',
+      'import.scheduleNext': 'Changing paths does not fix automation compatibility. Check the DSH version and update the plugin; if still skipped, recreate the task in Automations and review before enabling it.',
+      'import.ruleNext': 'This DSH version rejects the rule. Recreate it in Automations and check its time zone and execution target.',
+      'import.genericNext': 'Local assets were not overwritten. Check the asset or local folder and inspect again.',
+      'import.mapFor': 'Path on the old device: {path}', 'import.guidanceNext': 'These instructions do not change anything on this device.',
+      'import.closePreview': 'Choose another backup', 'import.checking': 'Refreshing preview…',
+      'import.title': 'Import from a backup', 'import.desc': 'Upload a backup, review auto-skipped items, choose how to handle conflicts, then confirm.',
       'import.pick': 'Choose a backup file (.dshpack)', 'import.selected': 'Selected: {name} ({size})',
       'import.max': 'File must be between 1 byte and {max}', 'import.upload': 'Upload & inspect',
       'import.uploading': 'Uploading…', 'import.progress': 'Uploaded {n}%', 'import.cancel': 'Cancel and discard',
       'import.bulkLocal': 'Keep local for all conflicts', 'import.bulkIncoming': 'Use backup for all conflicts',
       'import.disabledReason': 'Import cannot be confirmed yet: ',
       'import.previewTitle': 'Inspection result', 'import.source': 'Source: {profile} · {platform} · {created}',
-      'import.new': '{n} new', 'import.same': '{n} unchanged', 'import.conflict': '{n} conflicts', 'import.blocked': '{n} blocked',
-      'import.conflicts': "Conflicts", 'import.noConflicts': 'No conflicts — you can import directly.',
+      'import.new': '{n} new', 'import.same': '{n} unchanged', 'import.conflict': '{n} to choose', 'import.blocked': '{n} auto-skipped',
+      'import.conflicts': "Your choices", 'import.noConflicts': 'Nothing needs your choice.',
+       'import.help': 'Inspect the backup first. Nothing is written until you confirm.', 'import.step1': '① Review issues', 'import.step2': '② Make choices', 'import.step3': '③ Confirm import',
+       'import.blockedHelp': 'These items cannot be imported safely and were skipped automatically — no action needed.', 'import.blockedNone': 'No items were auto-skipped.',
+      'import.noticeOther': 'Other notes (expandable)', 'import.noticeSkipped': 'Items not included in this backup (no action needed)',
+       'import.action': 'Action', 'import.actionHelp': 'Only items that already exist here appear below. Choose Keep local or Use backup; the local copy is kept by default.',
       'import.keepLocal': 'Keep local', 'import.useIncoming': 'Use backup', 'import.needChoices': '{n} conflicts still need a decision',
-      'import.trust': 'I confirm this backup comes from a trusted device', 'import.trustHint': 'Backups may contain private content or keys you entered manually.',
+      'import.trust': 'I confirm this backup comes from a trusted device', 'import.trustHint': 'This guards against accidental imports; it does not sign in or restore accounts.',
       'import.allowPlugins': 'Allow plugin changes', 'import.pluginsHint': 'Plugin changes may run npm installs or version changes; skipped when unchecked.',
       'import.apply': 'Confirm import', 'import.applying': 'Importing…', 'import.needTrust': 'Confirm the backup is trusted first',
       'import.resultTitle': 'Import finished', 'import.applied': '{n} applied', 'import.skipped': '{n} skipped',
@@ -107,8 +145,8 @@ window.__ModuleLoader__.load({
       "import.scheduleTarget.new_once": "One dedicated session",
       "import.scheduleTarget.session": "Existing session",
       "import.pausedSchedules": "{n} automations imported and paused.",
-      "import.workspaces": "Workspaces (optional)",
-      "import.workspacesHint": "Enter an existing absolute folder and refresh the preview. Registering a workspace requires a path even if unchanged. For session-only imports the unchanged path can be left blank. Project files and historical links are not changed.",
+      "import.workspaces": "Where are the project folders on this computer?",
+      "import.workspacesHint": "This only links existing folders; it does not copy files. Set a folder if it moved or you want its sidebar shortcut restored. Use old path if the location is unchanged.",
        "import.registry": "Sidebar workspace registration",
        "import.registry.new": "Will register",
        "import.registry.same": "Already registered; keep local name",
@@ -168,14 +206,25 @@ window.__ModuleLoader__.load({
     }
 
     const STYLE = `
-.dsh-am-root{box-sizing:border-box;max-width:1000px;margin:0 auto;padding:24px 28px 56px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.55}
+.dsh-am-root{box-sizing:border-box;max-width:1000px;margin:0 auto;padding:20px 24px 28px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.55}
+.dsh-am-root[data-import=true]{width:100%;height:100%;max-height:var(--dsh-am-import-height,100dvh);min-height:0;display:flex;flex-direction:column;padding-bottom:12px}
+.dsh-am-import-host,.dsh-am-import-card{min-height:0;flex:1;display:flex;flex-direction:column}
+.dsh-am-import-host[hidden]{display:none}
+.dsh-am-import-card{overflow:hidden}
+.dsh-am-import-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:2px 8px 12px 2px;margin:4px -3px 0 0}
+.dsh-am-import-scroll::-webkit-scrollbar{width:12px}
+.dsh-am-import-scroll::-webkit-scrollbar-thumb{background:#1d4ed8;border:2px solid var(--dsw-alias-bg-layer-1);border-radius:6px}
+.dsh-am-import-scroll::-webkit-scrollbar-track{background:var(--dsw-alias-bg-layer-3);border-radius:6px}
+.dsh-am-import-footer{flex:none;border-top:1px solid var(--dsw-alias-border-l1);padding-top:8px}
+.dsh-am-import-issue{margin:8px 0;overflow-wrap:anywhere}
+.dsh-am-import-heading{margin:2px 0 4px;font-size:15px}
 .dsh-am-root *{box-sizing:border-box}
-.dsh-am-h1{font-size:20px;font-weight:600;margin:0 0 6px}
-.dsh-am-sub{margin:0 0 18px;color:var(--dsw-alias-label-secondary)}
-.dsh-am-tabs{display:flex;gap:4px;border-bottom:1px solid var(--dsw-alias-border-l1);margin-bottom:18px}
+.dsh-am-h1{font-size:19px;font-weight:600;margin:0 0 4px}
+.dsh-am-sub{margin:0 0 12px;color:var(--dsw-alias-label-secondary)}
+.dsh-am-tabs{display:flex;gap:4px;border-bottom:1px solid var(--dsw-alias-border-l1);margin-bottom:12px}
 .dsh-am-tab{appearance:none;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary);padding:9px 14px;font-size:13px;cursor:pointer}
 .dsh-am-tab[data-active="true"]{color:var(--dsw-alias-label-primary);border-bottom-color:var(--dsw-alias-brand-primary)}
-.dsh-am-card{background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1);border-radius:10px;padding:16px;margin-bottom:14px}
+.dsh-am-card{background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1);border-radius:10px;padding:14px;margin-bottom:12px}
 .dsh-am-card h2{font-size:15px;font-weight:600;margin:0 0 4px}
 .dsh-am-card p{margin:0;color:var(--dsw-alias-label-secondary)}
 .dsh-am-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -184,8 +233,9 @@ window.__ModuleLoader__.load({
 .dsh-am-btn:hover:not(:disabled){background:var(--dsw-alias-button-tool-bar-hover)}
 .dsh-am-btn:disabled{opacity:.45;cursor:not-allowed}
 .dsh-am-btn:focus-visible,.dsh-am-tab:focus-visible,.dsh-am-choice:focus-visible,.dsh-am-x:focus-visible,.dsh-am-check:focus-within .dsh-am-box,.dsh-am-file:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
-.dsh-am-btn-primary{background:var(--dsw-alias-button-primary-fill);border-color:transparent;color:var(--dsw-alias-label-on-color)}
-.dsh-am-btn-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}
+.dsh-am-btn-primary{background:#1d4ed8;border-color:#1e40af;color:#fff;font-weight:700;font-size:14px;padding:10px 20px;box-shadow:0 2px 8px rgba(29,78,216,.35)}
+.dsh-am-btn-primary:hover:not(:disabled){background:#1e40af}
+.dsh-am-btn-primary:disabled{background:#94a3b8;border-color:#94a3b8;color:#fff;opacity:.9}
 .dsh-am-btn-quiet{border-color:transparent;background:transparent;color:var(--dsw-alias-label-secondary);padding:5px 8px}
 .dsh-am-btn-quiet:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
 .dsh-am-check{display:flex;align-items:flex-start;gap:9px;cursor:pointer;position:relative}
@@ -194,14 +244,22 @@ window.__ModuleLoader__.load({
 .dsh-am-box[data-mixed="true"]{background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary)}
 .dsh-am-box[data-mixed="true"]::after{content:"";display:block;width:8px;height:2px;border-radius:1px;background:var(--dsw-alias-brand-primary)}
 .dsh-am-native{position:absolute;opacity:0;width:1px;height:1px;margin:0}
-.dsh-am-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(268px,1fr));gap:10px;margin-top:14px}
-.dsh-am-cat{border:1px solid var(--dsw-alias-border-l1);border-radius:9px;padding:12px;background:var(--dsw-alias-bg-layer-2)}
-.dsh-am-cat-head{display:flex;align-items:flex-start;gap:9px}
+.dsh-am-scroll{max-height:min(52vh,420px);overflow-y:auto;overscroll-behavior:contain;margin-top:10px;padding-right:10px;scrollbar-width:thin;scrollbar-color:#1d4ed8 var(--dsw-alias-bg-layer-2)}
+.dsh-am-scroll::-webkit-scrollbar{width:12px}
+.dsh-am-scroll::-webkit-scrollbar-track{background:var(--dsw-alias-bg-layer-3);border-radius:6px}
+.dsh-am-scroll::-webkit-scrollbar-thumb{background:#1d4ed8;border:2px solid var(--dsw-alias-bg-layer-1);border-radius:6px;min-height:36px}
+.dsh-am-scroll::-webkit-scrollbar-thumb:hover{background:#1e40af}
+.dsh-am-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(268px,1fr));gap:10px;margin-top:0}
+.dsh-am-cat{border:1px solid var(--dsw-alias-border-l1);border-radius:9px;padding:10px 12px;background:var(--dsw-alias-bg-layer-2)}
+.dsh-am-cat-head{display:flex;align-items:center;gap:8px}
+.dsh-am-cat-name{appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;font-weight:600;font-size:13px;text-align:left;flex:1;min-width:0;display:flex;align-items:center;gap:5px;padding:2px 0}
+.dsh-am-cat-name:disabled{cursor:default;opacity:.7}
+.dsh-am-cat-chevron{color:var(--dsw-alias-label-tertiary);font-size:12px}
+.dsh-am-cat-count{font-size:11px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
 .dsh-am-cat-body{flex:1;min-width:0}
-.dsh-am-cat-title{font-weight:600}
-.dsh-am-cat-desc{font-size:12px;color:var(--dsw-alias-label-secondary);margin-top:2px}
+.dsh-am-cat-desc{font-size:11px;color:var(--dsw-alias-label-secondary);margin:5px 0 0;line-height:1.35}
 .dsh-am-cat-meta{font-size:11px;color:var(--dsw-alias-label-tertiary);margin-top:4px}
-.dsh-am-items{margin:10px 0 0 25px;display:flex;flex-direction:column;gap:6px;max-height:200px;overflow:auto}
+.dsh-am-items{margin:8px 0 0 25px;display:flex;flex-direction:column;gap:5px;max-height:150px;overflow:auto}
 .dsh-am-item{font-size:12px;word-break:break-word}
 .dsh-am-item-size{color:var(--dsw-alias-label-tertiary);margin-left:6px;white-space:nowrap}
 .dsh-am-msgs{display:flex;flex-direction:column;gap:6px;margin:10px 0}
@@ -230,6 +288,11 @@ window.__ModuleLoader__.load({
 .dsh-am-bar{height:5px;border-radius:3px;background:var(--dsw-alias-bg-layer-3);overflow:hidden;margin-top:4px}
 .dsh-am-bar > i{display:block;height:100%;background:var(--dsw-alias-brand-primary)}
 .dsh-am-result{border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:12px;background:var(--dsw-alias-bg-layer-2);margin:10px 0}
+.dsh-am-step{font-size:14px;font-weight:700;margin:16px 0 6px;color:var(--dsw-alias-brand-primary)}
+.dsh-am-action-col{display:flex;align-items:center;gap:8px;margin-top:8px}
+.dsh-am-action-col .dsh-am-choice{margin-right:0}
+.dsh-am-search{display:block;width:100%;margin:10px 0 4px;padding:7px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-size:13px}
+.dsh-am-sticky{position:sticky;bottom:0;z-index:2;background:var(--dsw-alias-bg-layer-1);border-top:1px solid var(--dsw-alias-border-l1);margin-top:12px;padding:10px 0 2px;box-shadow:0 -4px 12px rgba(0,0,0,.06)}
 `;
 
     function Messages({ items, onDismiss }) {
@@ -240,14 +303,14 @@ window.__ModuleLoader__.load({
       )));
     }
 
-    function Checkbox({ checked, indeterminate, disabled, onChange, label, hint }) {
+    function Checkbox({ checked, indeterminate, disabled, onChange, label, hint, ariaLabel }) {
       const ref = useRef(null);
       useEffect(() => { if (ref.current) ref.current.indeterminate = !!indeterminate; }, [indeterminate]);
       return h('label', { className: 'dsh-am-check' },
         h('span', { className: 'dsh-am-box', 'data-checked': checked ? 'true' : 'false', 'data-mixed': indeterminate ? 'true' : 'false', 'aria-hidden': 'true' }, checked ? '✓' : ''),
         h('input', {
           ref, type: 'checkbox', className: 'dsh-am-native', checked, disabled, onChange,
-          'aria-checked': indeterminate ? 'mixed' : checked,
+          'aria-label': ariaLabel, 'aria-checked': indeterminate ? 'mixed' : checked,
         }),
         h('span', null, label, hint ? h('span', { className: 'dsh-am-meta' }, hint) : null)
       );
@@ -260,21 +323,22 @@ window.__ModuleLoader__.load({
       const mixed = count > 0 && !all;
       const disabled = !!cat.unavailable || ids.length === 0;
       const isOpen = expanded.has(cat.id);
+      const catLabel = cat.label || cat.id;
       return h('div', { className: 'dsh-am-cat', key: cat.id },
         h('div', { className: 'dsh-am-cat-head' },
           h(Checkbox, {
             checked: all, indeterminate: mixed, disabled,
             onChange: () => onToggleCat(cat),
-            label: cat.label || cat.id,
+            label: '', ariaLabel: t('export.selectCategory').replace('{name}', catLabel),
           }),
           h('button', {
-            type: 'button', className: 'dsh-am-btn dsh-am-btn-quiet', disabled: !ids.length,
-            onClick: () => onToggleExpand(cat.id),
-          }, isOpen ? t('export.collapse') : t('export.expand'))
+            type: 'button', className: 'dsh-am-cat-name', disabled: !ids.length,
+            'aria-expanded': isOpen, onClick: () => onToggleExpand(cat.id),
+          }, catLabel, h('span', { className: 'dsh-am-cat-chevron', 'aria-hidden': 'true' }, isOpen ? '▾' : '▸')),
+          h('span', { className: 'dsh-am-cat-count' }, disabled ? t('export.unavailable') : `${count}/${ids.length} · ${fmtBytes(cat.bytes)}`)
         ),
         h('div', { className: 'dsh-am-cat-body' },
-          cat.description ? h('div', { className: 'dsh-am-cat-desc' }, cat.description) : null,
-          h('div', { className: 'dsh-am-cat-meta' }, disabled ? t('export.unavailable') : `${count}/${ids.length} · ${fmtBytes(cat.bytes)}`)
+          cat.description ? h('div', { className: 'dsh-am-cat-desc' }, cat.description) : null
         ),
         isOpen && ids.length ? h('div', { className: 'dsh-am-items' }, (cat.items || []).map(item =>
           h(Checkbox, {
@@ -295,6 +359,7 @@ window.__ModuleLoader__.load({
       const [expanded, setExpanded] = useState(() => new Set());
       const [busy, setBusy] = useState(false);
       const [messages, setMessages] = useState([]);
+      const [query, setQuery] = useState('');
 
       const push = useCallback((kind, text) => setMessages(prev => [...prev, { kind, text }].slice(-40)), []);
 
@@ -338,6 +403,18 @@ window.__ModuleLoader__.load({
         for (const c of (inv && inv.categories) || []) for (const item of c.items || []) if (selected.has(item.id)) sum += item.bytes || 0;
         return sum;
       }, [inv, selected]);
+
+      const filteredCategories = useMemo(() => {
+        const q = query.trim().toLocaleLowerCase();
+        if (!q) return (inv && inv.categories) || [];
+        return ((inv && inv.categories) || []).map(cat => {
+          const name = `${cat.id} ${cat.label || ''} ${cat.description || ''}`;
+          if (name.toLocaleLowerCase().includes(q)) return cat;
+          const items = (cat.items || []).filter(item => `${item.id} ${item.label || ''}`.toLocaleLowerCase().includes(q));
+          return items.length ? { ...cat, items } : null;
+        }).filter(Boolean);
+      }, [inv, query]);
+      const visibleItemCount = filteredCategories.reduce((n, c) => n + ((c.items || []).length), 0);
 
       const doExport = async () => {
         if (!selected.size) { push('error', t('export.empty')); return; }
@@ -385,25 +462,35 @@ window.__ModuleLoader__.load({
             h('span', { className: 'dsh-am-grow' }),
             h('span', { className: 'dsh-am-meta' }, fill(t('export.selected'), { n: selected.size, size: fmtBytes(selectedBytes) }))
           ) : null,
-          inv ? h('div', { className: 'dsh-am-grid' }, (inv.categories || []).map(cat =>
+          inv ? h('div', null,
+            h('input', { className: 'dsh-am-search', type: 'search', value: query, placeholder: t('export.search'), 'aria-label': t('export.search'), onChange: e => setQuery(e.target.value) }),
+            h('div', { className: 'dsh-am-meta', role: 'status' }, query.trim()
+              ? filteredCategories.length ? fill(t('export.results'), { n: filteredCategories.length, m: visibleItemCount }) : t('export.resultsEmpty')
+              : fill(t('export.results'), { n: (inv.categories || []).length, m: allIds.length }))
+          ) : null,
+          inv ? h('div', { className: 'dsh-am-scroll', tabIndex: 0, role: 'region', 'aria-label': t('export.scroll') }, h('div', { className: 'dsh-am-grid' }, filteredCategories.map(cat =>
             h(CategoryCard, {
               key: cat.id, cat, selected, expanded, t,
               onToggleCat: () => toggleCat(cat),
               onToggleExpand: () => toggleExpand(cat.id),
               onToggleItem: toggleItem,
             })
-          )) : null,
+          ))) : null,
           inv && (inv.warnings || []).length ? h('details', { className: 'dsh-am-note' },
             h('summary', null, t('export.warn') + ` ${inv.warnings.length}`),
             inv.warnings.map((w, i) => h('div', { key: i }, '· ' + w))
           ) : null,
           Messages({ items: messages, onDismiss: i => setMessages(prev => prev.filter((_, j) => j !== i)) }),
-          h('div', { className: 'dsh-am-row' },
-            h('button', { type: 'button', className: 'dsh-am-btn dsh-am-btn-primary', disabled: busy || !selected.size, onClick: doExport },
-              busy ? t('export.busy') : t('export.run')),
-            onSwitchTab && messages.some(m => m.kind === 'ok')
-              ? h('button', { type: 'button', className: 'dsh-am-btn', onClick: () => onSwitchTab('import') }, t('export.toImport'))
-              : null
+          h('div', { className: 'dsh-am-sticky' },
+            h('div', { className: 'dsh-am-row' },
+              h('button', { type: 'button', className: 'dsh-am-btn dsh-am-btn-primary', disabled: busy || !selected.size, onClick: doExport },
+                busy ? t('export.busy') : t('export.run')),
+              onSwitchTab && messages.some(m => m.kind === 'ok')
+                ? h('button', { type: 'button', className: 'dsh-am-btn', onClick: () => onSwitchTab('import') }, t('export.toImport'))
+                : null,
+              h('span', { className: 'dsh-am-grow' }),
+              h('span', { className: 'dsh-am-meta', title: t('export.sticky') }, fill(t('export.selected'), { n: selected.size, size: fmtBytes(selectedBytes) }))
+            )
           )
         )
       );
@@ -477,9 +564,15 @@ window.__ModuleLoader__.load({
         } catch(e) { push('error',e?.message || t('generic.error')); }
         finally { setBusy(false); }
       };
-      const conflicts = (preview && preview.conflicts) || [];
+      const conflicts = preview?.conflicts || [];
+      const ready = (preview?.counts.new || 0) + conflicts.filter(c => choices[c.id] === 'incoming').length;
+      const next = a => t(a.reasonCode==='schedule-rule'?'import.ruleNext':a.category==='schedules'?'import.scheduleNext':a.category==='workspaces'?'import.pathNext':'import.genericNext');
+      const issueRows = rows => (rows || []).map(a=>h('div',{key:a.id,className:'dsh-am-import-issue'},h('b',null,a.label),h('div',null,a.reason),h('div',{className:'dsh-am-meta'},t('import.next'),'：',next(a))));
+      const folder = (id,value) => { setMapping(m=>({...m,[id]:value}));setMappingDirty(true); };
+      const scroll = useRef(null);
+      useEffect(()=>{if(scroll.current)scroll.current.scrollTop=0;},[phase,preview]);
       const doApply = async () => {
-        if (busy || mappingDirty) return;
+        if (busy || mappingDirty || !ready) return;
         if (!trust) { push('error', t('import.needTrust')); return; }
         setBusy(true);
         try {
@@ -489,14 +582,14 @@ window.__ModuleLoader__.load({
         finally { setBusy(false); }
       };
 
-      const dependencyChecklist = data => (data.dependencies?.length || data.models?.length) ? h('details',{className:'dsh-am-note',open:true},h('summary',null,t('import.dependencies')),h('p',null,t('import.dependenciesHint')),
+      const dependencyChecklist = data => (data.dependencies?.length || data.models?.length) ? h('details',{className:'dsh-am-note'},h('summary',null,t('import.dependencies')),h('p',null,t('import.dependenciesHint')),
              ...(data.dependencies||[]).map(r=>h('div',{key:r.id,style:{overflowWrap:'anywhere'}},r.type==='mcp'?'MCP':'Agent',' · ',r.name,' · ',t('import.dep.'+r.status))),
              ...(data.models||[]).map(r=>h('div',{key:r.provider+' '+r.model,style:{overflowWrap:'anywhere'}},r.provider,' / ',r.model,' · ',t(r.status==='missing'?'import.dep.modelMissing':'import.dep.'+r.status)))) : null;
 
-       return h('div', { className: 'dsh-am-card' },
+       return h('div', { className: 'dsh-am-card dsh-am-import-card' },
         h('h2', null, t('import.title')),
-        h('p', null, t('import.desc')),
-
+        h('p', null, t('import.help')),
+        h('div',{className:'dsh-am-import-scroll',ref:scroll,tabIndex:0,role:'region','aria-label':t('import.scroll')},
         phase === 'pick' ? h('div', null,
           h('label', { className: 'dsh-am-file-label', htmlFor: 'dsh-am-file-input' }, t('import.pick')),
           h('input', {
@@ -516,86 +609,96 @@ window.__ModuleLoader__.load({
         ) : null,
 
         phase === 'preview' && preview ? h('div', null,
-          h('h3', { style: { fontSize: '14px', margin: '14px 0 4px' } }, t('import.previewTitle')),
-          h('div', { className: 'dsh-am-meta' }, fill(t('import.source'), {
-            profile: [preview.source?.profile, preview.source?.dshVersion].filter(Boolean).join(' · ') || '—',
-            platform: preview.source && preview.source.platform || '—',
-            created: preview.source && preview.source.createdAt || '—',
-          })),
+           h('h3',{className:'dsh-am-import-heading',role:'status'},ready?fill(t('import.ready'),{n:ready}):t('import.noneReady')),
+           !ready ? h('p',null,t(conflicts.length?'import.conflictNext':preview.blocked?.length?'import.noneNext':preview.counts.same?'import.sameNext':'import.guidanceNext')) : null,
           h('div', { className: 'dsh-am-counts' },
             h('span', { className: 'dsh-am-count' }, fill(t('import.new'), { n: preview.counts.new })),
             h('span', { className: 'dsh-am-count' }, fill(t('import.same'), { n: preview.counts.same })),
             h('span', { className: 'dsh-am-count', 'data-kind': 'conflict' }, fill(t('import.conflict'), { n: preview.counts.conflict })),
             h('span', { className: 'dsh-am-count', 'data-kind': 'blocked' }, fill(t('import.blocked'), { n: preview.counts.blocked }))
           ),
-          preview.workspaces?.length ? h('details',{className:'dsh-am-note',open:true},
-            h('summary',null,t('import.workspaces')), h('p',null,t('import.workspacesHint')),
-            ...preview.workspaces.map(w=>h('label',{key:w.id,style:{display:'block',marginBottom:'8px'}},
-              h('span',null,w.registryTitle ? `${w.registryTitle} · ${w.label}` : w.label),
-              h('input',{className:'dsh-am-file',type:'text',style:{display:'block',width:'100%'},value:mapping[w.id] || '', disabled:busy,onChange:e=>{const value=e.target.value;setMapping(m=>({...m,[w.id]:value}));setMappingDirty(true);}}))),
-            h('button',{type:'button',className:'dsh-am-btn',disabled:busy,onClick:refreshPreview},t('import.recheck')),
-            !mappingDirty && (preview.relocated || preview.failed) ? h('p',null,fill(t('import.relocated'),{n:preview.relocated,f:preview.failed})) : null
-          ) : null,
-          preview.registrations?.length ? h('details',{className:'dsh-am-note',open:true},h('summary',null,t('import.registry')),
+           preview.blocked?.length ? h('div',{className:'dsh-am-note'},...issueRows(preview.blocked)) : null,
+           preview.workspaces?.length ? h('details',{className:'dsh-am-note'},
+             h('summary',null,t('import.workspaces')),h('p',null,t('import.workspacesHint')),
+             ...preview.workspaces.map((w,i)=>h('div',{key:w.id,className:'dsh-am-import-issue'},
+               w.registryTitle?h('b',null,w.registryTitle):null,
+               h('div',{className:'dsh-am-meta'},fill(t('import.mapFor'),{path:w.label})),
+               h('label',{htmlFor:`dsh-am-folder-${i}`},t('import.localFolder')),
+               h('div',{className:'dsh-am-row'},h('input',{id:`dsh-am-folder-${i}`,className:'dsh-am-file',type:'text',placeholder:t('import.pathExample'),style:{flex:'1 1 210px'},value:mapping[w.id]||'',disabled:busy,onChange:e=>folder(w.id,e.target.value)}),
+                 h('button',{type:'button',className:'dsh-am-btn',disabled:busy,onClick:()=>folder(w.id,w.label)},t('import.original'))))),
+             !mappingDirty && (preview.relocated || preview.failed) ? h('p',null,fill(t('import.relocated'),{n:preview.relocated,f:preview.failed})) : null
+           ) : null,
+          preview.registrations?.length ? h('details',{className:'dsh-am-note'},h('summary',null,t('import.registry')),
              ...preview.registrations.map(r=>h('div',{key:r.id,style:{overflowWrap:'anywhere'}},r.title,' · ',t('import.registry.'+r.status),r.target?' · '+r.target:null,r.reason&&r.status==='blocked'?' · '+r.reason:null))) : null,
            dependencyChecklist(preview),
            preview.instructions?.length ? h('details',{className:'dsh-am-note'},h('summary',null,t('import.instructions')),h('p',null,t('import.instructionsHint')),
              ...preview.instructions.map(r=>h('div',{key:r.id,style:{overflowWrap:'anywhere'}},r.filename,' · ',r.source))) : null,
-           (preview.warnings || []).map((w, i) => h('div', { className: 'dsh-am-note', key: i }, w)),
-          preview.schedules?.length ? h('details',{className:'dsh-am-note',open:true},h('summary',null,t('import.schedules')),h('p',null,t('import.scheduleHint')),
+           h('details', { className: 'dsh-am-note' }, h('summary', null, t('import.noticeOther')), ...(preview.warnings || []).map((w, i) => h('div', { key: i, style: { overflowWrap: 'anywhere', marginTop: '4px' } }, w))),
+          preview.schedules?.length ? h('details',{className:'dsh-am-note'},h('summary',null,t('import.schedules')),h('p',null,t('import.scheduleHint')),
              ...preview.schedules.map(s=>h('div',{className:'dsh-am-conflict',key:s.id},h('b',null,s.title),' · ',t('import.scheduleStatus.'+s.status),
                h('div',{style:{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}},s.zone,' · ',s.rule),
                h('div',{style:{overflowWrap:'anywhere'}},[t('import.scheduleTarget.'+s.target),s.cwd,s.sessionId,s.preset].filter(Boolean).join(' · ')),s.check?h('div',null,s.check):null))) : null,
            preview.guidance?.length ? h('details', { className:'dsh-am-note', open:true }, h('summary', null,t('import.memory')), h('ol', null,...preview.guidance.map((w,i)=>h('li',{key:i},w)))) : null,
-          h('h3', { style: { fontSize: '14px', margin: '14px 0 4px' } }, t('import.conflicts')),
-          conflicts.length ? h('div',{className:'dsh-am-meta'},t('import.keepDefault')) : null,
+           conflicts.length ? h('h3',null,t('import.conflicts')) : null,
+          conflicts.length ? h('div',{className:'dsh-am-meta'},t('import.actionHelp')) : null,
           conflicts.length ? h('div', { className: 'dsh-am-row', style: { marginBottom: '8px' } },
             h('button', { type: 'button', className: 'dsh-am-btn dsh-am-btn-quiet', onClick: () => setChoices(Object.fromEntries(conflicts.map(c => [c.id, 'local']))) }, t('import.bulkLocal')),
           ) : null,
           conflicts.length ? conflicts.map(c => h('div', { className: 'dsh-am-conflict', key: c.id },
             h('div', { className: 'dsh-am-conflict-title' }, c.label || c.id),
+            h('div', { className: 'dsh-am-action-col' }, h('b', null, t('import.action') + '：'),
+              h('button', { type: 'button', className: 'dsh-am-choice', 'data-active': choices[c.id] !== 'incoming', 'data-value': 'local', 'aria-pressed': choices[c.id] !== 'incoming', onClick: () => setChoices(prev => ({ ...prev, [c.id]: 'local' })) }, t('import.keepLocal')),
+              h('button', { type: 'button', className: 'dsh-am-choice', 'data-active': choices[c.id] === 'incoming', 'data-value': 'incoming', 'aria-pressed': choices[c.id] === 'incoming', onClick: () => setChoices(prev => ({ ...prev, [c.id]: 'incoming' })) }, t('import.useIncoming'))
+            ),
             h('div', { className: 'dsh-am-values' },
               h('div', { className: 'dsh-am-value' }, h('b', null, t('import.keepLocal')), String(c.local)),
               h('div', { className: 'dsh-am-value' }, h('b', null, t('import.useIncoming')), String(c.incoming))
-            ),
-            h('button', { type: 'button', className: 'dsh-am-choice', 'data-active': choices[c.id] !== 'incoming', 'data-value': 'local', 'aria-pressed': choices[c.id] !== 'incoming', onClick: () => setChoices(prev => ({ ...prev, [c.id]: 'local' })) }, t('import.keepLocal')),
-            h('button', { type: 'button', className: 'dsh-am-choice', 'data-active': choices[c.id] === 'incoming', 'data-value': 'incoming', 'aria-pressed': choices[c.id] === 'incoming', onClick: () => setChoices(prev => ({ ...prev, [c.id]: 'incoming' })) }, t('import.useIncoming'))
-          )) : h('div', { className: 'dsh-am-note' }, t('import.noConflicts')),
-          h('div', { style: { marginTop: '12px' } },
-            h(Checkbox, { checked: trust, onChange: e => setTrust(e.target.checked), label: t('import.trust'), hint: t('import.trustHint') }),
-            h(Checkbox, { checked: allowPlugins, onChange: e => setAllowPlugins(e.target.checked), label: t('import.allowPlugins'), hint: t('import.pluginsHint') })
-          ),
-          Messages({ items: messages, onDismiss: i => setMessages(prev => prev.filter((_, j) => j !== i)) }),
-          (busy || !trust || mappingDirty) ? h('div', { className: 'dsh-am-meta', role: 'status' },
-            t('import.disabledReason') + [busy ? t('import.applying') : null, !trust ? t('import.needTrust') : null, mappingDirty ? t('import.recheck') : null].filter(Boolean).join('；')
-          ) : null,
-          h('div', { className: 'dsh-am-row', style: { marginTop: '6px' } },
-            h('button', { type: 'button', className: 'dsh-am-btn dsh-am-btn-primary', disabled: busy || !trust || mappingDirty, onClick: doApply }, busy ? t('import.applying') : t('import.apply')),
-            h('button', { type: 'button', className: 'dsh-am-btn', disabled: busy, onClick: reset }, t('import.cancel'))
-          )
+            )
+           )) : null,
+           ready ? h('div',{style:{marginTop:'12px'}},
+             h(Checkbox,{checked:trust,onChange:e=>setTrust(e.target.checked),label:t('import.trust'),hint:t('import.trustHint')}),
+             preview.hasPluginChanges?h(Checkbox,{checked:allowPlugins,onChange:e=>setAllowPlugins(e.target.checked),label:t('import.allowPlugins'),hint:t('import.pluginsHint')}):null
+           ) : null
         ) : null,
 
         phase === 'done' && result ? h('div', null,
           h('div', { className: 'dsh-am-result' },
-            h('h3', { style: { fontSize: '14px', margin: '0 0 8px' } }, t('import.resultTitle')),
+            h('h3', { style: { fontSize: '14px', margin: '0 0 8px' } }, t(!result.applied?'import.noWrites':result.issues?.length?'import.partial':'import.resultTitle')),
             h('div', null, fill(t('import.applied'), { n: result.applied }), ' · ', fill(t('import.skipped'), { n: result.skipped })),
             result.pausedSchedules ? h('div',{className:'dsh-am-note'},fill(t('import.pausedSchedules'),{n:result.pausedSchedules})) : null,
              result.restartRequired ? h('div', { className: 'dsh-am-note' }, t('import.restart')) : null,
             result.rollbackId ? h('div', { className: 'dsh-am-meta' }, fill(t('import.rollback'), { id: result.rollbackId })) : null,
             dependencyChecklist(result),
-             (result.warnings || []).map((w, i) => h('div', { className: 'dsh-am-note', key: i }, w))
-          ),
-          Messages({ items: messages, onDismiss: i => setMessages(prev => prev.filter((_, j) => j !== i)) }),
-          h('button', { type: 'button', className: 'dsh-am-btn', onClick: reset }, t('import.again'))
-        ) : null
-      );
+             ...issueRows(result.issues),
+             ...(result.warnings || []).map((w,i)=>h('div',{className:'dsh-am-note',key:i},w))
+           )
+         ) : null,
+         phase !== 'pick' ? Messages({items:messages,onDismiss:i=>setMessages(prev=>prev.filter((_,j)=>j!==i))}) : null
+        ),
+        phase === 'preview' ? h('div',{className:'dsh-am-import-footer'},
+          mappingDirty?h('div',{className:'dsh-am-meta',role:'status'},t('import.pathDirty')):ready&&!trust?h('div',{className:'dsh-am-meta',role:'status'},t('import.needTrust')):null,
+          h('div',{className:'dsh-am-row'},
+            mappingDirty||!ready?h('button',{type:'button',className:'dsh-am-btn dsh-am-btn-primary',disabled:busy,onClick:refreshPreview},busy?t('import.checking'):t('import.recheck')):null,
+            ready&&!mappingDirty?h('button',{type:'button',className:'dsh-am-btn dsh-am-btn-primary',disabled:busy||!trust,onClick:doApply},busy?t('import.applying'):t('import.apply')):null,
+            h('button',{type:'button',className:'dsh-am-btn',disabled:busy,onClick:reset},t('import.closePreview')))) : null,
+        phase === 'done' ? h('div',{className:'dsh-am-import-footer'},h('button',{type:'button',className:'dsh-am-btn',onClick:reset},t('import.again'))) : null
+       );
     }
 
     function MigrationPage() {
       const api = useApi();
       const t = api.t;
       const [tab, setTab] = useState('export');
-      return h('div', { className: 'dsh-am-root' },
+      const root = useRef(null);
+      useEffect(() => {
+        if (tab !== 'import' || !root.current) return;
+        const element = root.current;
+        const fit = () => element.style.setProperty('--dsh-am-import-height', `${Math.max(0, window.innerHeight - element.getBoundingClientRect().top)}px`);
+        fit();
+        window.addEventListener('resize', fit);
+        return () => window.removeEventListener('resize', fit);
+      }, [tab]);
+      return h('div', { className: 'dsh-am-root', ref:root, 'data-import': tab === 'import' },
         h('style', { dangerouslySetInnerHTML: { __html: STYLE } }),
         h('h1', { className: 'dsh-am-h1' }, t('title')),
         h('p', { className: 'dsh-am-sub' }, t('subtitle')),
@@ -606,7 +709,7 @@ window.__ModuleLoader__.load({
         h('div', { style: { display: tab === 'export' ? undefined : 'none' } },
           h(ExportPanel, { api, onSwitchTab: setTab })
         ),
-        h('div', { style: { display: tab === 'import' ? undefined : 'none' } },
+        h('div', { className:'dsh-am-import-host', hidden: tab !== 'import' },
           h(ImportPanel, { api })
         )
       );

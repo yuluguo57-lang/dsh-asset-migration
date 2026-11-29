@@ -26,7 +26,7 @@ test('round trip, no preflight writes, explicit conflict choices and backup',asy
  const from=makeEngine(ctx,a),to=makeEngine(ctx,b)
  const inv=await from.inventory();assert.equal(inv.categories.find(x=>x.id==='skills').count,1)
  const backup=await from.exportArchive(['skills']);const bundle=await to.unpack(backup.data)
- let plan=await to.preview(bundle);assert.equal(plan.public.counts.conflict,1);assert.equal(await fs.readFile(skill(b),'utf8'),'local')
+ let plan=await to.preview(bundle);assert.equal(plan.public.counts.conflict,1);assert.equal(plan.public.blocked.length,0);assert.equal(await fs.readFile(skill(b),'utf8'),'local')
  assert.equal((await to.apply(bundle,plan.rows,{},false)).skipped,1)
  const id=plan.public.conflicts[0].id
  const kept=await to.apply(bundle,plan.rows,{[id]:'local'},false);assert.equal(kept.skipped,1)
@@ -78,7 +78,7 @@ for (const compressed of [false,true]) test(`reopen a v4 workspace after mapping
  const canonical=await fs.realpath(next); const dest=path.join(b.home,'sessions',projectKey(canonical),session,name);const data=await fs.readFile(dest)
  assert.deepEqual(data.subarray(-tail.length),tail)
  const text=(compressed?Buffer.concat([zlib.zstdDecompressSync(data.subarray(0,-tail.length)),zlib.zstdDecompressSync(data.subarray(-tail.length))]):data).toString();assert.equal(JSON.parse(text.split('\n')[0]).cwd,canonical);assert.ok(text.endsWith(event.toString()))
- const duplicate=await to.preview(bundle);assert.equal(duplicate.public.counts.blocked,1)
+ const duplicate=await to.preview(bundle);assert.equal(duplicate.public.counts.blocked,1);assert.equal(duplicate.public.blocked.length,1);assert.ok(duplicate.public.blocked[0].reason)
  assert.equal((await to.preview(bundle,mapping)).public.counts.same,1)
 })
 

@@ -73,10 +73,12 @@ export async function scheduleAdapter(ctx,runtime,schema) {
  } catch {return null}
 }
 
-export function scheduleRow(adapter,a) {
- if(!adapter)return {status:'blocked',reason:'此 DSH 版本没有经过验证的暂停导入接口'}
+export function scheduleRow(adapter,a,runtime=SCHEDULE_RUNTIME) {
+ if(!adapter) return runtime && runtime!==SCHEDULE_RUNTIME
+  ? {status:'blocked',reasonCode:'schedule-version',reason:`目标 DSH ${runtime} 未通过暂停导入验证（已验证 ${SCHEDULE_RUNTIME}）。`}
+  : {status:'blocked',reasonCode:'schedule-unavailable',reason:'目标 DSH 的暂停导入接口不可用；为防止任务误运行，未导入。'}
  if(adapter.table.get(a.key)||adapter.table.get(targetKey(a.key)))return {status:'same',reason:'本机已有同标识任务，未覆盖'}
- try {adapter.schema.parse(pausedRow(a))} catch {return {status:'blocked',reason:'目标 DSH 无法识别此定时规则'}}
+ try {adapter.schema.parse(pausedRow(a))} catch {return {status:'blocked',reasonCode:'schedule-rule',reason:'目标 DSH 无法识别此定时规则'}}
  return {status:'new'}
 }
 

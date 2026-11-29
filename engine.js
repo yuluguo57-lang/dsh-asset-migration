@@ -213,7 +213,7 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
    if(session&&projectsById.get(session[2].toLowerCase())?.size>1) {row.status='blocked';row.reason='同一会话 ID 已出现在不同工作区'}
    else if(a.category==='memory'||a.category==='dependencies') row.status='guidance'
    else if(a.category==='workspaces') Object.assign(row,await workspaceRegistrationRow(ctx,a,registeredTargets))
-    else if(a.category==='schedules') Object.assign(row,scheduleRow(adapter,a))
+    else if(a.category==='schedules') Object.assign(row,scheduleRow(adapter,a,dshVersion))
    else if(a.kind==='virtual') { const v=map.get(keyOf(a)); if(v){row.localDigest=hash(stable(v.value));row.localValue=v.value} }
    else {
     try { const p=await safePath(roots[a.root],a.relative); const b=await regular(p); if(b){row.localDigest=hash(b);row.localBytes=b.length} }
@@ -225,6 +225,7 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
   return {rows,adapter}
  }
  const summarize = v => typeof v==='string'?v.slice(0,180):stable(v).slice(0,280)
+ const issue=(r,reason=r.reason||'目标位置不可安全写入，已自动跳过',reasonCode=r.reasonCode)=>({id:r.id,label:r.a.label,category:r.a.category,reason,reasonCode})
  async function preview(original, mapping) {
   const workspaces=listSourceWorkspaces(original).workspaces.filter(w=>original.items.some(a=>a.relative?.startsWith(`sessions/${w.id}/`))).map(({itemKeys,...w})=>w)
   const workspaceIndex=new Map(workspaces.map(w=>[w.id,w]));
@@ -262,19 +263,20 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
   }
   const bundle=mappings.size?{...original,items}:original
   const {rows}=await plan(bundle); const counts={new:0,same:0,conflict:0,blocked:0,guidance:0}; for(const r of rows)counts[r.status]++
+  const blocked=rows.filter(r=>r.status==='blocked').map(r=>issue(r))
   const availableSessions=new Set(rows.filter(r=>['new','same'].includes(r.status)).map(r=>/^sessions\/[^/]+\/([^/]+)\//.exec(r.a.relative??'')?.[1]).filter(Boolean))
    const schedules=[]
    for(const r of rows)if(r.a.category==='schedules')schedules.push(await scheduleDetails(r.a,r,ctx,availableSessions))
    const dependencies=await checkDependencies(ctx,bundle.items.filter(a=>a.category==='dependencies'))
    const models=bundle.items.filter(a=>a.category==='models').map(a=>({provider:a.value.provider,model:a.value.model,status:modelRoute(ctx,a.value.provider)}))
    const instructions=bundle.items.filter(a=>a.category==='instructions').map(a=>({id:idOf(a),filename:a.value.filename,source:a.value.sourceCwd}))
-   return {rows,bundle,public:{source:bundle.source,workspaces,dependencies,models,instructions,registrations:rows.filter(r=>r.a.category==='workspaces').map(r=>({id:r.id,title:r.a.value.title,target:r.workspaceTarget,status:r.status,reason:r.reason})),schedules,relocated,failed,mapping:Object.fromEntries(mappings),counts,guidance:rows.filter(r=>r.a.category==='memory').flatMap(r=>reconnectGuidance(r.a)),conflicts:rows.filter(r=>r.status==='conflict').map(r=>({id:r.id,category:r.a.category,label:r.a.label,local:r.a.kind==='virtual'?summarize(r.localValue):`${r.localBytes} B · ${r.localDigest.slice(0,12)}`,incoming:r.a.kind==='virtual'?summarize(r.a.value):`${r.a.bytes.length} B · ${r.a.digest.slice(0,12)}`})),warnings:[...warnings,...(bundle.source.dshVersion&&dshVersion&&bundle.source.dshVersion!==dshVersion?[`源 DSH ${bundle.source.dshVersion}，目标 DSH ${dshVersion}；请优先在相同版本恢复，插件仍由目标 DSH 检查兼容性。`]:[]),...(bundle.notices??[]),...notices,...rows.filter(r=>r.status==='blocked').slice(0,20).map(r=>`目标不可安全写入：${r.a.label}`)]}}
+   return {rows,bundle,public:{source:bundle.source,hasPluginChanges:rows.some(r=>r.a.category==='plugins'&&['new','conflict'].includes(r.status)),workspaces,dependencies,models,instructions,blocked,registrations:rows.filter(r=>r.a.category==='workspaces').map(r=>({id:r.id,title:r.a.value.title,target:r.workspaceTarget,status:r.status,reason:r.reason})),schedules,relocated,failed,mapping:Object.fromEntries(mappings),counts,guidance:rows.filter(r=>r.a.category==='memory').flatMap(r=>reconnectGuidance(r.a)),conflicts:rows.filter(r=>r.status==='conflict').map(r=>({id:r.id,category:r.a.category,label:r.a.label,local:r.a.kind==='virtual'?summarize(r.localValue):`${r.localBytes} B · ${r.localDigest.slice(0,12)}`,incoming:r.a.kind==='virtual'?summarize(r.a.value):`${r.a.bytes.length} B · ${r.a.digest.slice(0,12)}`})),warnings:[...warnings,...(bundle.source.dshVersion&&dshVersion&&bundle.source.dshVersion!==dshVersion?[`源 DSH ${bundle.source.dshVersion}，目标 DSH ${dshVersion}；请优先在相同版本恢复，插件仍由目标 DSH 检查兼容性。`]:[]),...(bundle.notices??[]),...notices,...rows.filter(r=>r.status==='blocked').slice(0,20).map(r=>`目标不可安全写入：${r.a.label}`)]}}
  }
  async function apply(bundle,previous,choices,allowPlugins) {
   if(!pkg(choices)||typeof allowPlugins!=='boolean')throw Error('请先确认导入选项')
   const {rows:now,adapter}=await plan(bundle); if(now.some((r,i)=>r.localDigest!==previous[i]?.localDigest||r.status!==previous[i]?.status||r.workspaceTarget!==previous[i]?.workspaceTarget))throw Error('目标状态已变化，请重新预检')
   for(const r of now) if(r.status==='conflict'&&has(choices,r.id)&&!['local','incoming'].includes(choices[r.id]))throw Error('无效的冲突选项')
-  const work=now.filter(r=>r.status==='new'||r.status==='conflict'&&has(choices,r.id)&&choices[r.id]==='incoming'); let skipped=now.length-work.length, applied=0, restartRequired=false, pausedSchedules=0; const notes=[]
+  const work=now.filter(r=>r.status==='new'||r.status==='conflict'&&has(choices,r.id)&&choices[r.id]==='incoming'); let skipped=now.length-work.length, applied=0, restartRequired=false, pausedSchedules=0; const notes=[], issues=now.filter(r=>r.status==='blocked').map(r=>issue(r)); const reject=(r,why,code)=>{skipped++;issues.push(issue(r,why,code))}
   const written=[]; const recovery=`migration-recovery/${randomUUID()}`
   try {
    for(const r of work.filter(x=>x.a.kind==='file')) {
@@ -290,18 +292,19 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
    throw e
   }
   for(const r of work.filter(x=>x.a.category==='workspaces').reverse()) {
-    try {const result=await applyWorkspaceAsset(ctx,r.a,r.workspaceTarget); if(result.applied)applied++; else {skipped++;notes.push(`${r.a.label}：${result.warning}`)}}
-    catch {skipped++;notes.push(`未能恢复工作区登记：${r.a.label}`)}
+    try {const result=await applyWorkspaceAsset(ctx,r.a,r.workspaceTarget); if(result.applied)applied++; else reject(r,result.warning)}
+    catch {reject(r,'未能恢复工作区登记')}
    }
-   for(const {a} of work.filter(x=>x.a.kind==='virtual'&&x.a.category!=='workspaces').sort((a,b)=>Number(b.a.category==='plugins')-Number(a.a.category==='plugins'))) {
-   if(a.category==='plugins'&&!allowPlugins){skipped++;notes.push(`未授权插件变更：${a.label}`);continue}
-   if(a.category==='models'&&modelRoute(ctx,a.value.provider)!=='registered'){skipped++;notes.push(`保留本机默认模型：无法确认供应商 ${a.value.provider} 已注册；请先在新机配置并检查登录，再重新导入。`);continue}
-    try {const r=a.category==='instructions'?await stageProjectInstructions(roots.home,a):a.category==='schedules'?await applySchedule(ctx,adapter,a):await applyVirtual(ctx,a,{allowPlugins}); if(r.applied&&a.category==='schedules')pausedSchedules++; if(r.applied)applied++; else skipped++; if(r.warning)notes.push(`${a.label}：${r.warning}`); restartRequired ||= !!r.restartRequired }
-   catch {skipped++;notes.push(`资产未能应用：${a.label}`)}
+   for(const row of work.filter(x=>x.a.kind==='virtual'&&x.a.category!=='workspaces').sort((a,b)=>Number(b.a.category==='plugins')-Number(a.a.category==='plugins'))) {
+    const {a}=row
+    if(a.category==='plugins'&&!allowPlugins){reject(row,'未允许修改已安装插件','plugin-permission');continue}
+    if(a.category==='models'&&modelRoute(ctx,a.value.provider)!=='registered'){reject(row,'模型供应商未注册，保留本机默认模型。','model-provider');continue}
+    try {const r=a.category==='instructions'?await stageProjectInstructions(roots.home,a):a.category==='schedules'?await applySchedule(ctx,adapter,a):await applyVirtual(ctx,a,{allowPlugins}); if(r.applied&&a.category==='schedules')pausedSchedules++; if(r.applied)applied++; else reject(row,r.warning,r.reasonCode); if(r.applied&&r.warning)notes.push(`${a.label}：${r.warning}`); restartRequired ||= !!r.restartRequired }
+   catch {reject(row,'目标 DSH 未能写入这项资产')}
   }
   const dependencies=await checkDependencies(ctx,bundle.items.filter(a=>a.category==='dependencies'))
    const models=bundle.items.filter(a=>a.category==='models').map(a=>({provider:a.value.provider,model:a.value.model,status:modelRoute(ctx,a.value.provider)}))
-   return {applied,skipped,pausedSchedules,dependencies,models,warnings:notes,restartRequired,...(written.some(x=>x.old!==null)?{rollbackId:recovery}:{})}
+   return {applied,skipped,issues,pausedSchedules,dependencies,models,warnings:notes,restartRequired,...(written.some(x=>x.old!==null)?{rollbackId:recovery}:{})}
  }
  return {inventory,exportArchive,unpack,preview,apply}
 }

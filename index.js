@@ -105,16 +105,19 @@ export async function apply(ctx) {
   emit: name=>ctx.emit(name),
    get sessionQuery() { return optional('sessionQuery') },
  }
- let dshVersion = ''
- try {
-  const manifest = JSON.parse(readFileSync(path.join(process.env.DSH_INSTALL_DIR, 'package.json'), 'utf8'))
-  if (manifest.name === '@deepseek-ai/dsh' && /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/.test(manifest.version)) dshVersion = manifest.version
+ const installCandidates = [process.env.DSH_INSTALL_DIR,
+  path.join(path.dirname(process.execPath), 'resources', 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh')].filter(Boolean)
+ let dshVersion = '', installDir
+ for (const candidate of installCandidates) try {
+  const manifest = JSON.parse(readFileSync(path.join(candidate, 'package.json'), 'utf8'))
+  if (manifest.name !== '@deepseek-ai/dsh' || typeof manifest.version !== 'string') continue
+  dshVersion = manifest.version; installDir = candidate; break
  } catch {}
  let scheduleSchema
-  if(dshVersion===SCHEDULE_RUNTIME) try {
-   const file=path.join(path.dirname(process.env.DSH_INSTALL_DIR),'dsh-schedule','lib','index.js')
-   scheduleSchema=(await import(pathToFileURL(file).href)).scheduleDomain?.tables?.tasks?.valueSchema
-  } catch {}
+ if(dshVersion===SCHEDULE_RUNTIME) try {
+  const file=path.join(path.dirname(installDir),'dsh-schedule','lib','index.js')
+  scheduleSchema=(await import(pathToFileURL(file).href)).scheduleDomain?.tables?.tasks?.valueSchema
+ } catch {}
   const handler = createHandler(makeEngine(engineCtx, roots, { dshVersion,scheduleSchema }))
  ctx.effect(() => {
   const unregister = ctx.connection.fetch.register({
