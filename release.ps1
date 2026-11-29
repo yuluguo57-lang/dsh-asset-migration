@@ -18,10 +18,14 @@
 .PARAMETER SelfTest
   Exercise the REST API push path against a throwaway branch, then delete it.
   Does not touch main, tags or Releases.
+.PARAMETER ApiOnly
+  Skip `git push` entirely and publish through the REST API. Useful on networks
+  that always block port 443 to github.com, and for testing that path.
 .EXAMPLE
   .\release.ps1 -Notes "Fix workspace mapping"
   .\release.ps1 -DryRun
   .\release.ps1 -SelfTest
+  .\release.ps1 -ApiOnly
 #>
 [CmdletBinding()]
 param(
@@ -29,7 +33,8 @@ param(
   [string]$Title,
   [switch]$Force,
   [switch]$DryRun,
-  [switch]$SelfTest
+  [switch]$SelfTest,
+  [switch]$ApiOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -340,6 +345,10 @@ function Publish-TagObject {
 # Tries the normal transport first; a blocked or slow connection is not fatal.
 function Try-GitPush {
   param([string[]]$Arguments, [int]$TimeoutMs = 45000)
+  if ($ApiOnly) {
+    Note "git $($Arguments -join ' ') skipped (-ApiOnly)"
+    return $false
+  }
   Step "git $($Arguments -join ' ')"
   $result = Invoke-Process -FileName 'git' -Arguments ($Arguments -join ' ') -TimeoutMs $TimeoutMs -WorkingDirectory $script:Root
   if ($result.TimedOut) {
@@ -465,21 +474,31 @@ try {
   }
 
   Step 'Pushing branch main'
+  $localHead = (& git rev-parse HEAD).Trim()
   $script:GitTransportOk = Try-GitPush -Arguments @('push', 'origin', 'HEAD:main')
   if ($script:GitTransportOk) {
-    Note "main -> $((& git rev-parse HEAD).Trim())"
+    Note "main -> $localHead"
   } else {
     Write-Warning 'git transport unavailable; publishing through the GitHub REST API'
-    Push-ViaApi -Branch 'main' | Out-Null
+    $mainSha = Push-ViaApi -Branch 'main'
+    # Keep the local remote-tracking ref honest when no fetch is possible.
+    Invoke-Checked git @('update-ref', 'refs/remotes/origin/main', $mainSha)
+    $remoteMain = [string](Invoke-GitHub GET '/git/ref/heads/main').object.sha
+    if ($remoteMain -ne $mainSha) { Fail "remote main is $remoteMain but $mainSha was published" }
+    Note "verified refs/heads/main -> $remoteMain"
+    $script:GitTransportOk = $false
   }
 
   Step "Tagging $tag"
   Invoke-Checked git @('tag', '-a', $tag, '-m', "Release $tag")
-  if ($script:GitTransportOk) {
+  if (-not $ApiOnly) {
     $script:GitTransportOk = Try-GitPush -Arguments @('push', 'origin', $tag)
   }
   if (-not $script:GitTransportOk) {
-    Publish-TagObject -Tag $tag | Out-Null
+    $tagSha = Publish-TagObject -Tag $tag
+    $remoteTag = [string](Invoke-GitHub GET "/git/ref/tags/$tag").object.sha
+    if ($remoteTag -ne $tagSha) { Fail "remote tag $tag is $remoteTag but $tagSha was published" }
+    Note "verified refs/tags/$tag -> $remoteTag"
   }
 
   Step 'Creating GitHub Release with package'
