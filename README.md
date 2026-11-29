@@ -55,7 +55,9 @@
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\release.ps1 -Notes "本次更新说明"
 ```
 
-`git push` 连不上 github.com（例如 443 被拦、公司网络）时，脚本会自动改用 GitHub 的 Git Data REST API，通过 `gh` 的 token 逐字节重放本地提交、annotated tag 与 Release，远端提交 SHA 和本地保持一致，不需要手工干预。相关参数：
+`git push` 连不上 github.com（例如 443 被拦、公司网络）时，脚本会自动改用 GitHub 的 Git Data REST API，通过 `gh` 的 token 逐字节重放本地提交、annotated tag 与 Release，远端提交 SHA 和本地保持一致，不需要手工干预。发版开始前会先做一次 4 秒的 `github.com:443` 连通性探测：探不通就直接走 API，不会卡在 `git push` 上等着超时；同时禁用凭据弹窗，避免没人值守时挂死。
+
+相关参数：
 
 - `-DryRun`：只检查、测试、打包，不提交不发布。
 - `-Force`：同一版本重复发布，会先删掉旧的远端 Release 和 tag，主要用于发错版本时重来。
