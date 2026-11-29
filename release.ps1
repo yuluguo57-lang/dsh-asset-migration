@@ -505,8 +505,16 @@ try {
   Invoke-Checked gh @('release', 'create', $tag, "$tgzName#$tgzName", '--title', $Title, '--notes-file', $notesFile, '--verify-tag', '--repo', $script:Repo)
 
   Step 'Release published'
-  $url = & gh release view $tag --jq '.url' --repo $script:Repo
+  # gh release view --jq needs --json on recent gh builds; read the same field from the API.
+  $release = Invoke-GitHub GET "/releases/tags/$tag"
+  $url = [string]$release.html_url
+  $asset = @($release.assets) | Where-Object { $_.name -eq $tgzName } | Select-Object -First 1
+  if (-not $asset) { Fail "Release $tag has no asset named $tgzName" }
+  if ([int64]$asset.size -ne [int64]$pack.size) {
+    Fail "uploaded asset is $($asset.size) B but the local package is $($pack.size) B"
+  }
   Write-Host "Release: $url"
+  Write-Host "Asset:   $($asset.name) ($($asset.size) B)"
   Write-Host "SHA256:  $hash"
 } finally {
   if ($notesFile -and (Test-Path -LiteralPath $notesFile)) { Remove-Item -LiteralPath $notesFile -Force }
