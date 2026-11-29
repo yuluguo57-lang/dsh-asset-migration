@@ -234,7 +234,11 @@ function Push-ViaApi {
   $newSha = [string]$commit.sha
   Note "commit $newSha"
 
-  Invoke-GitHub PATCH "/git/refs/heads/$Branch" @{ sha = $newSha; force = $true } | Out-Null
+  if ($remoteSha) {
+    Invoke-GitHub PATCH "/git/refs/heads/$Branch" @{ sha = $newSha; force = $true } | Out-Null
+  } else {
+    Invoke-GitHub POST '/git/refs' @{ ref = "refs/heads/$Branch"; sha = $newSha } | Out-Null
+  }
   Note "ref refs/heads/$Branch -> $newSha"
   if ($newSha -ne $localSha) {
     Write-Warning "remote commit $newSha differs from local $localSha (same tree). Run: git fetch origin $Branch; git reset --hard origin/$Branch"
