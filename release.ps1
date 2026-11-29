@@ -142,14 +142,58 @@ function Get-GitCommitText {
   }
 }
 
-# Publishes the local HEAD tree to a branch through the Git Data API.
-# Byte-exact: blobs come from `git cat-file`, so the remote tree sha equals the local one.
+# Uploads every blob of one commit and returns the tree sha GitHub computed.
+# Fails when that sha differs from the local tree, which would mean byte drift.
+function Publish-Tree {
+  param([string]$Commit, [string]$LocalTree)
+
+  $listing = & git ls-tree -r $Commit
+  if ($LASTEXITCODE -ne 0) { Fail "git ls-tree $Commit failed" }
+  $entries = New-Object System.Collections.Generic.List[object]
+  $uploaded = 0
+  foreach ($line in $listing) {
+    if (-not $line) { continue }
+    $tab = $line.IndexOf("`t")
+    if ($tab -lt 0) { continue }
+    $meta = $line.Substring(0, $tab) -split ' '
+    $path = $line.Substring($tab + 1)
+    if ($meta[1] -ne 'blob') {
+      Fail "unsupported tree entry ($($meta[1])) at $path"
+    }
+    $mode = $meta[0]
+    $sha = $meta[2]
+    if (-not $script:Uploaded.ContainsKey($sha)) {
+      $bytes = Get-GitObjectBytes -Sha $sha
+      $blob = Invoke-GitHub POST '/git/blobs' @{
+        content  = [Convert]::ToBase64String($bytes)
+        encoding = 'base64'
+      }
+      $returned = [string]$blob.sha
+      if ($returned -ne $sha) {
+        Fail "blob $path was stored as $returned but is $sha locally (line-ending or encoding drift)"
+      }
+      $script:Uploaded[$sha] = $returned
+      $uploaded++
+    }
+    $entries.Add(@{ path = $path; mode = $mode; type = 'blob'; sha = $sha })
+  }
+
+  $treeResult = Invoke-GitHub POST '/git/trees' @{ tree = $entries.ToArray() }
+  $treeSha = [string]$treeResult.sha
+  if ($treeSha -ne $LocalTree) {
+    Fail "uploaded tree $treeSha does not match local tree $LocalTree"
+  }
+  Note "tree $treeSha ($($entries.Count) files, $uploaded uploaded)"
+  return $treeSha
+}
+
+# Publishes local commits to a branch through the Git Data API.
+# Replays each commit with its original author, committer, dates and message, so the
+# remote history keeps the same SHAs as the local one instead of collapsing to one commit.
 function Push-ViaApi {
   param([string]$Branch)
 
   $localSha = (& git rev-parse HEAD).Trim()
-  $localTree = (& git rev-parse 'HEAD^{tree}').Trim()
-
   $existing = Invoke-GitHub GET "/git/ref/heads/$Branch" -AllowMissing
   $remoteSha = $null
   if ($existing) { $remoteSha = [string]$existing.object.sha }
@@ -158,92 +202,78 @@ function Push-ViaApi {
     Note "remote $Branch already at $localSha"
     return $localSha
   }
+
+  $commits = @()
   if ($remoteSha) {
     $ancestor = Invoke-Process -FileName 'git' -Arguments "merge-base --is-ancestor $remoteSha $localSha" -WorkingDirectory $script:Root
     if ($ancestor.TimedOut -or $ancestor.ExitCode -ne 0) {
       Fail "remote $Branch has commits missing locally ($remoteSha); fetch and merge before releasing"
     }
-  }
-
-  $remoteBlobs = @{}
-  if ($remoteSha) {
-    $remoteTree = Invoke-GitHub GET ('/git/trees/' + $remoteSha + '?recursive=1')
-    foreach ($node in $remoteTree.tree) {
-      if ($node.type -eq 'blob') { $remoteBlobs[[string]$node.path] = [string]$node.sha }
-    }
-  }
-
-  $listing = & git ls-tree -r HEAD
-  if ($LASTEXITCODE -ne 0) { Fail 'git ls-tree failed' }
-  $entries = New-Object System.Collections.Generic.List[object]
-  $reused = 0
-  $uploaded = 0
-  foreach ($line in $listing) {
-    if (-not $line) { continue }
-    $tab = $line.IndexOf("`t")
-    if ($tab -lt 0) { continue }
-    $meta = $line.Substring(0, $tab) -split ' '
-    $path = $line.Substring($tab + 1)
-    if ($meta[1] -ne 'blob') { continue }
-    $mode = $meta[0]
-    $sha = $meta[2]
-    if ($remoteBlobs.ContainsKey($path) -and $remoteBlobs[$path] -eq $sha) {
-      $reused++
-    } elseif (-not $script:Uploaded.ContainsKey($sha)) {
-      $bytes = Get-GitObjectBytes -Sha $sha
-      $blob = Invoke-GitHub POST '/git/blobs' @{
-        content  = [Convert]::ToBase64String($bytes)
-        encoding = 'base64'
-      }
-      $script:Uploaded[$sha] = [string]$blob.sha
-      $uploaded++
-    }
-    $finalSha = $sha
-    if ($script:Uploaded.ContainsKey($sha)) { $finalSha = $script:Uploaded[$sha] }
-    $entries.Add(@{ path = $path; mode = $mode; type = 'blob'; sha = $finalSha })
-  }
-
-  $treeResult = Invoke-GitHub POST '/git/trees' @{ tree = $entries.ToArray() }
-  $treeSha = [string]$treeResult.sha
-  if ($treeSha -ne $localTree) {
-    Fail "uploaded tree $treeSha does not match local tree $localTree"
-  }
-  Note "tree $treeSha matches local ($reused unchanged, $uploaded uploaded)"
-
-  $commitText = Get-GitCommitText -Sha $localSha
-  $split = $commitText.IndexOf("`n`n")
-  if ($split -lt 0) { Fail 'unexpected commit object layout' }
-  $message = $commitText.Substring($split + 2)
-
-  $authorName = (& git log -1 --format=%an).Trim()
-  $authorEmail = (& git log -1 --format=%ae).Trim()
-  $authorDate = (& git log -1 --format=%aI).Trim()
-  $committerName = (& git log -1 --format=%cn).Trim()
-  $committerEmail = (& git log -1 --format=%ce).Trim()
-  $committerDate = (& git log -1 --format=%cI).Trim()
-
-  $parents = @()
-  if ($remoteSha) { $parents = @($remoteSha) }
-  $commit = Invoke-GitHub POST '/git/commits' @{
-    message   = $message
-    tree      = $treeSha
-    parents   = $parents
-    author    = @{ name = $authorName; email = $authorEmail; date = $authorDate }
-    committer = @{ name = $committerName; email = $committerEmail; date = $committerDate }
-  }
-  $newSha = [string]$commit.sha
-  Note "commit $newSha"
-
-  if ($remoteSha) {
-    Invoke-GitHub PATCH "/git/refs/heads/$Branch" @{ sha = $newSha; force = $true } | Out-Null
+    $commits = @(& git rev-list --reverse --topo-order "$remoteSha..HEAD")
+    if ($LASTEXITCODE -ne 0) { Fail "git rev-list $remoteSha..HEAD failed" }
+    if (-not $commits) { Fail "no commits between $remoteSha and HEAD" }
+    Note "publishing $($commits.Count) commit(s) on top of $remoteSha"
   } else {
-    Invoke-GitHub POST '/git/refs' @{ ref = "refs/heads/$Branch"; sha = $newSha } | Out-Null
+    # Branch does not exist yet: replay the whole local history so nothing is lost.
+    $commits = @(& git rev-list --reverse --topo-order HEAD)
+    if ($LASTEXITCODE -ne 0) { Fail 'git rev-list HEAD failed' }
+    Note "branch $Branch does not exist; publishing $($commits.Count) commit(s) of history"
   }
-  Note "ref refs/heads/$Branch -> $newSha"
-  if ($newSha -ne $localSha) {
-    Write-Warning "remote commit $newSha differs from local $localSha (same tree). Run: git fetch origin $Branch; git reset --hard origin/$Branch"
+
+  $published = @{}
+  if ($remoteSha) { $published[$remoteSha] = $remoteSha }
+  $last = $remoteSha
+
+  foreach ($commit in $commits) {
+    $text = Get-GitCommitText -Sha $commit
+    $split = $text.IndexOf("`n`n")
+    if ($split -lt 0) { Fail "unexpected commit object layout in $commit" }
+    $headers = $text.Substring(0, $split)
+    $message = $text.Substring($split + 2)
+
+    $treeSha = ([regex]::Match($headers, '(?m)^tree ([0-9a-f]{40})$')).Groups[1].Value
+    if (-not $treeSha) { Fail "commit $commit has no tree header" }
+    $parentShas = @([regex]::Matches($headers, '(?m)^parent ([0-9a-f]{40})$') | ForEach-Object { $_.Groups[1].Value })
+
+    $apiParents = New-Object System.Collections.Generic.List[string]
+    foreach ($p in $parentShas) {
+      if ($published.ContainsKey($p)) { $apiParents.Add($published[$p]) }
+      elseif (-not $remoteSha) { continue }
+      else { Fail "commit $commit has parent $p that is not published; merges cannot be replayed" }
+    }
+
+    $publishedTree = Publish-Tree -Commit $commit -LocalTree $treeSha
+
+    $read = { param($format) [string](& git log -1 "--format=$format" $commit) }
+    $commitBody = @{
+      message   = $message
+      tree      = $publishedTree
+      parents   = $apiParents.ToArray()
+      author    = @{ name = (& $read '%an').Trim(); email = (& $read '%ae').Trim(); date = (& $read '%aI').Trim() }
+      committer = @{ name = (& $read '%cn').Trim(); email = (& $read '%ce').Trim(); date = (& $read '%cI').Trim() }
+    }
+    $created = Invoke-GitHub POST '/git/commits' $commitBody
+    $newSha = [string]$created.sha
+    $published[$commit] = $newSha
+    $last = $newSha
+    if ($newSha -eq $commit) {
+      Note "commit $newSha (identical to local)"
+    } else {
+      Note "commit $newSha (local $commit, same tree)"
+    }
   }
-  return $newSha
+
+  if ($existing) {
+    Invoke-GitHub PATCH "/git/refs/heads/$Branch" @{ sha = $last; force = $true } | Out-Null
+  } else {
+    Invoke-GitHub POST '/git/refs' @{ ref = "refs/heads/$Branch"; sha = $last } | Out-Null
+  }
+  Note "ref refs/heads/$Branch -> $last"
+
+  if ($last -ne $localSha) {
+    Write-Warning "remote $Branch is at $last but local HEAD is $localSha (same tree). Run: git fetch origin $Branch; git reset --hard origin/$Branch"
+  }
+  return $last
 }
 
 function Remove-RemoteRef {
@@ -256,6 +286,55 @@ function Add-RemoteTagRef {
   param([string]$Tag, [string]$Sha)
   Invoke-GitHub POST '/git/refs' @{ ref = "refs/tags/$Tag"; sha = $Sha } | Out-Null
   Note "ref refs/tags/$Tag -> $Sha"
+}
+
+# Recreates the local annotated tag as a GitHub tag object so the remote tag keeps
+# the same sha instead of degrading into a lightweight tag on the commit.
+function Publish-TagObject {
+  param([string]$Tag)
+
+  $localTagSha = (& git rev-parse "refs/tags/$Tag").Trim()
+  $commit = (& git rev-parse "refs/tags/$Tag^{commit}").Trim()
+
+  $tmp = New-TempPath '.txt'
+  try {
+    $line = [string]::Format('git cat-file tag {0} > "{1}"', $Tag, $tmp)
+    & cmd.exe /c $line
+    if ($LASTEXITCODE -ne 0) { Fail "git cat-file tag $Tag failed" }
+    $text = [System.IO.File]::ReadAllText($tmp, (New-Object System.Text.UTF8Encoding($false)))
+  } finally {
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+  }
+
+  $split = $text.IndexOf("`n`n")
+  if ($split -lt 0) { Fail "unexpected tag object layout for $Tag" }
+  $headers = $text.Substring(0, $split)
+  $message = $text.Substring($split + 2)
+
+  $taggerLine = ([regex]::Match($headers, '(?m)^tagger (.+) <(.+)> (\d+) ([+-]\d{4})$'))
+  if (-not $taggerLine.Success) { Fail "tag $Tag has no parsable tagger line" }
+  $taggerName = $taggerLine.Groups[1].Value
+  $taggerEmail = $taggerLine.Groups[2].Value
+  $taggerDate = [DateTimeOffset]::FromUnixTimeSeconds([long]$taggerLine.Groups[3].Value).ToOffset(
+    [TimeSpan]::FromHours([int]$taggerLine.Groups[4].Value.Substring(0, 3))).ToString('yyyy-MM-ddTHH:mm:sszzz')
+
+  $created = Invoke-GitHub POST '/git/tags' @{
+    tag     = $Tag
+    message = $message
+    object  = $commit
+    type    = 'commit'
+    tagger  = @{ name = $taggerName; email = $taggerEmail; date = $taggerDate }
+  }
+  $remoteTagSha = [string]$created.sha
+  if ($remoteTagSha -ne $localTagSha) {
+    Note "tag object $remoteTagSha (local $localTagSha)"
+    Write-Warning "remote tag object differs from local; run: git fetch origin --tags --force"
+  } else {
+    Note "tag object $remoteTagSha matches local"
+  }
+  Remove-RemoteRef -Ref "tags/$Tag"
+  Add-RemoteTagRef -Tag $Tag -Sha $remoteTagSha
+  return $remoteTagSha
 }
 
 # Tries the normal transport first; a blocked or slow connection is not fatal.
@@ -316,12 +395,29 @@ try {
   if ($SelfTest) {
     Step 'SelfTest: publishing HEAD through the REST API to a throwaway branch'
     $scratch = "release-selftest-$PID"
-    $localTree = (& git rev-parse 'HEAD^{tree}').Trim()
+    $scratchTag = "selftest-$PID"
     try {
       $sha = Push-ViaApi -Branch $scratch
-      $remoteTree = [string](Invoke-GitHub GET "/git/commits/$sha").tree.sha
+      $remote = Invoke-GitHub GET "/git/commits/$sha"
+      $remoteTree = [string]$remote.tree.sha
+      $remoteParents = ($remote.parents | ForEach-Object { [string]$_.sha }) -join ','
+      $localTree = (& git rev-parse 'HEAD^{tree}').Trim()
+      $localParents = (& git rev-parse 'HEAD^').Trim()
       if ($remoteTree -ne $localTree) { Fail "SelfTest failed: remote tree $remoteTree != local $localTree" }
-      Note "SelfTest OK: branch $scratch carries tree $remoteTree"
+      if ($remoteParents -ne $localParents) { Fail "SelfTest failed: remote parents [$remoteParents] != local [$localParents]" }
+      Note "branch replay OK: tree $remoteTree, parent $remoteParents"
+
+      Step 'SelfTest: recreating an annotated tag object'
+      Invoke-Checked git @('tag', '-a', $scratchTag, '-m', "selftest $scratchTag")
+      try {
+        $localTag = (& git rev-parse "refs/tags/$scratchTag").Trim()
+        $remoteTag = Publish-TagObject -Tag $scratchTag
+        if ($remoteTag -ne $localTag) { Fail "SelfTest failed: tag object $remoteTag != local $localTag" }
+        Note "tag object OK: $remoteTag"
+      } finally {
+        Remove-RemoteRef -Ref "tags/$scratchTag"
+        & git tag -d $scratchTag | Out-Null
+      }
     } finally {
       Remove-RemoteRef -Ref "heads/$scratch"
     }
@@ -369,13 +465,12 @@ try {
   }
 
   Step 'Pushing branch main'
-  $mainSha = $null
   $script:GitTransportOk = Try-GitPush -Arguments @('push', 'origin', 'HEAD:main')
   if ($script:GitTransportOk) {
-    $mainSha = (& git rev-parse HEAD).Trim()
+    Note "main -> $((& git rev-parse HEAD).Trim())"
   } else {
     Write-Warning 'git transport unavailable; publishing through the GitHub REST API'
-    $mainSha = Push-ViaApi -Branch 'main'
+    Push-ViaApi -Branch 'main' | Out-Null
   }
 
   Step "Tagging $tag"
@@ -384,8 +479,7 @@ try {
     $script:GitTransportOk = Try-GitPush -Arguments @('push', 'origin', $tag)
   }
   if (-not $script:GitTransportOk) {
-    Remove-RemoteRef -Ref "tags/$tag"
-    Add-RemoteTagRef -Tag $tag -Sha $mainSha
+    Publish-TagObject -Tag $tag | Out-Null
   }
 
   Step 'Creating GitHub Release with package'
