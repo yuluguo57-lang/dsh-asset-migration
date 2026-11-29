@@ -61,11 +61,14 @@ function New-TempPath {
 
 # Runs a process with a hard timeout so a blocked connection cannot hang the release.
 function Invoke-Process {
-  param([string]$FileName, [string]$Arguments, [int]$TimeoutMs = 60000, [string]$WorkingDirectory)
+  param([string]$FileName, [string]$Arguments, [int]$TimeoutMs = 60000, [string]$WorkingDirectory, [hashtable]$Environment)
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $FileName
   $psi.Arguments = $Arguments
   if ($WorkingDirectory) { $psi.WorkingDirectory = $WorkingDirectory }
+  if ($Environment) {
+    foreach ($key in $Environment.Keys) { $psi.EnvironmentVariables[$key] = [string]$Environment[$key] }
+  }
   $psi.UseShellExecute = $false
   $psi.RedirectStandardOutput = $true
   $psi.RedirectStandardError = $true
@@ -342,6 +345,22 @@ function Publish-TagObject {
   return $remoteTagSha
 }
 
+# Quick TCP probe: a blocked port 443 fails in seconds instead of hanging git for a minute.
+function Test-GitHubReachable {
+  param([int]$TimeoutMs = 4000, [string]$HostName = 'github.com', [int]$Port = 443)
+  $client = New-Object System.Net.Sockets.TcpClient
+  try {
+    $task = $client.ConnectAsync($HostName, $Port)
+    if (-not $task.Wait($TimeoutMs)) { return $false }
+    if ($task.IsFaulted) { return $false }
+    return $client.Connected
+  } catch {
+    return $false
+  } finally {
+    $client.Dispose()
+  }
+}
+
 # Tries the normal transport first; a blocked or slow connection is not fatal.
 function Try-GitPush {
   param([string[]]$Arguments, [int]$TimeoutMs = 45000)
@@ -349,8 +368,18 @@ function Try-GitPush {
     Note "git $($Arguments -join ' ') skipped (-ApiOnly)"
     return $false
   }
+  if (-not $script:Reachable) {
+    Note "git $($Arguments -join ' ') skipped (github.com:443 unreachable)"
+    return $false
+  }
   Step "git $($Arguments -join ' ')"
-  $result = Invoke-Process -FileName 'git' -Arguments ($Arguments -join ' ') -TimeoutMs $TimeoutMs -WorkingDirectory $script:Root
+  # Never let a credential prompt hang the release: fail fast, then fall back to the API.
+  $result = Invoke-Process -FileName 'git' -Arguments ($Arguments -join ' ') -TimeoutMs $TimeoutMs -WorkingDirectory $script:Root -Environment @{
+    GIT_TERMINAL_PROMPT = '0'
+    GCM_INTERACTIVE     = 'never'
+    GIT_ASKPASS         = 'echo'
+    SSH_ASKPASS         = 'echo'
+  }
   if ($result.TimedOut) {
     Write-Warning "git $($Arguments -join ' ') timed out after $([int]($TimeoutMs / 1000))s"
     return $false
@@ -364,6 +393,7 @@ function Try-GitPush {
 }
 
 $script:Root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$script:Reachable = $false
 Push-Location $script:Root
 $notesFile = $null
 try {
@@ -400,6 +430,9 @@ try {
 
   Step "Version $version (tag $tag), account $login"
   Initialize-Api
+  $script:Reachable = -not $ApiOnly -and (Test-GitHubReachable)
+  if ($script:Reachable) { Note 'git transport: github.com:443 reachable' }
+  elseif (-not $ApiOnly) { Write-Warning 'github.com:443 unreachable; publishing through the REST API only' }
 
   if ($SelfTest) {
     Step 'SelfTest: publishing HEAD through the REST API to a throwaway branch'
