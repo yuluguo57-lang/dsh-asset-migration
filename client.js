@@ -16,8 +16,11 @@ window.__ModuleLoader__.load({
       'export.loading': '正在盘点本设备资产…', 'export.retry': '重试', 'export.loadError': '盘点失败：',
       'export.title': '选择要导出的资产', 'export.desc': '可搜索类别或条目；点类别名称展开，勾选要迁移的内容。共 13 类，含自动化任务。',
       'export.all': '全选', 'export.none': '清空', 'export.run': '导出并下载备份',
-      'export.busy': '正在读取资产…', 'export.empty': '请至少选择一项资产', 'export.done': '已开始下载：{name}',
-      'export.selected': '已选 {n} 项 · 约 {size}', 'export.expand': '展开条目', 'export.collapse': '收起条目',
+      'export.busy': '正在读取资产…', 'export.empty': '请至少选择一项资产', 'export.done': '已开始下载：{name}（{size}）',
+      'export.saved': '这些文件原本共 {from}，备份压缩后 {to}（约 {percent}%）。会话会被重打包但内容不变，导入照样可用。',
+      'export.inUse': '当前使用', 'export.original': '原始大小',
+      'export.appearanceNote': '外观素材里的照片、视频几乎无法压缩。「全选」只包含当前正在用的那张壁纸；其余图片只是候选，需要时可单独勾选。',
+      'export.selected': '已选 {n} 项 · 原始 {size}', 'export.expand': '展开条目', 'export.collapse': '收起条目',
       'export.search': '搜索类别或条目', 'export.results': '{n} 类 · {m} 项可用', 'export.resultsEmpty': '没有匹配的类别或条目', 'export.sticky': '已固定在底部，滚动时也能导出', 'export.selectCategory': '选择或取消分类：{name}', 'export.scroll': '资产分类列表，可滚动查看全部 13 类',
       'export.unavailable': '当前无可迁移条目', 'export.warn': '备份提示：',
       'export.badChunk': '读取备份时收到无效的片段位置', 'export.sizeMismatch': '下载大小与备份声明不一致',
@@ -94,8 +97,11 @@ window.__ModuleLoader__.load({
       'export.loading': 'Scanning this device…', 'export.retry': 'Retry', 'export.loadError': 'Scan failed: ',
       'export.title': 'Choose assets to export', 'export.desc': 'Search categories or items; click a category name to expand it. All 13 categories include scheduled tasks.',
       'export.all': 'Select all', 'export.none': 'Clear', 'export.run': 'Export & download',
-      'export.busy': 'Reading assets…', 'export.empty': 'Select at least one asset', 'export.done': 'Download started: {name}',
-      'export.selected': '{n} selected · about {size}', 'export.expand': 'Expand', 'export.collapse': 'Collapse',
+      'export.busy': 'Reading assets…', 'export.empty': 'Select at least one asset', 'export.done': 'Download started: {name} ({size})',
+      'export.saved': 'Those files were {from}; the backup is {to} (about {percent}%). Sessions are repacked but their content is unchanged, so import still works.',
+      'export.inUse': 'In use', 'export.original': 'original size',
+      'export.appearanceNote': 'Photos and videos under Appearance barely compress. "Select all" includes only the wallpaper currently in use; the rest are candidates you can tick individually.',
+      'export.selected': '{n} selected · original {size}', 'export.expand': 'Expand', 'export.collapse': 'Collapse',
       'export.search': 'Search categories or items', 'export.results': '{n} categories · {m} items available', 'export.resultsEmpty': 'No matching categories or items', 'export.sticky': 'Pinned to the bottom; export stays reachable while scrolling', 'export.selectCategory': 'Select or clear category: {name}', 'export.scroll': 'Asset categories, scroll to see all 13',
       'export.unavailable': 'Nothing portable here', 'export.warn': 'Backup note: ',
       'export.badChunk': 'Invalid chunk offset while reading backup', 'export.sizeMismatch': 'Downloaded size does not match the backup',
@@ -262,6 +268,7 @@ window.__ModuleLoader__.load({
 .dsh-am-items{margin:8px 0 0 25px;display:flex;flex-direction:column;gap:5px;max-height:150px;overflow:auto}
 .dsh-am-item{font-size:12px;word-break:break-word}
 .dsh-am-item-size{color:var(--dsw-alias-label-tertiary);margin-left:6px;white-space:nowrap}
+.dsh-am-tag{display:inline-block;margin-left:6px;padding:0 5px;border-radius:4px;font-size:10px;line-height:16px;background:rgba(29,78,216,.18);color:#93c5fd;border:1px solid rgba(29,78,216,.45)}
 .dsh-am-msgs{display:flex;flex-direction:column;gap:6px;margin:10px 0}
 .dsh-am-msg{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border-radius:6px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);border-left:3px solid var(--dsw-alias-state-idle-primary)}
 .dsh-am-msg[data-kind="warn"]{border-left-color:var(--dsw-alias-state-warn-primary)}
@@ -345,7 +352,9 @@ window.__ModuleLoader__.load({
             key: item.id,
             checked: selected.has(item.id), disabled: !!(cat.unavailable),
             onChange: () => onToggleItem(item.id),
-            label: h('span', null, item.label || item.id, h('span', { className: 'dsh-am-item-size' }, fmtBytes(item.bytes))),
+            label: h('span', null, item.label || item.id,
+              item.inUse ? h('span', { className: 'dsh-am-tag' }, t('export.inUse')) : null,
+              h('span', { className: 'dsh-am-item-size' }, fmtBytes(item.bytes))),
           })
         )) : null
       );
@@ -376,7 +385,12 @@ window.__ModuleLoader__.load({
 
       const allIds = useMemo(() => {
         const out = [];
-        for (const c of (inv && inv.categories) || []) if (!c.unavailable) for (const item of c.items || []) out.push(item.id);
+        for (const c of (inv && inv.categories) || []) if (!c.unavailable) for (const item of c.items || []) {
+          // Media under Appearance cannot be compressed, and only one wallpaper is
+          // actually in use, so "select all" takes just that one unless asked.
+          if (c.id === 'appearance' && item.inUse !== true) continue;
+          out.push(item.id);
+        }
         return out;
       }, [inv]);
 
@@ -439,8 +453,14 @@ window.__ModuleLoader__.load({
           const out = new Uint8Array(total);
           let p = 0;
           for (const chunk of chunks) { out.set(chunk, p); p += chunk.length; }
-          triggerDownload(new Blob([out], { type: 'application/gzip' }), r.filename);
-          push('ok', fill(t('export.done'), { name: r.filename }));
+          triggerDownload(new Blob([out], { type: 'application/octet-stream' }), r.filename);
+          push('ok', fill(t('export.done'), { name: r.filename, size: fmtBytes(total) }));
+          if (Number.isFinite(r.sourceBytes) && r.sourceBytes > total) {
+            push('info', fill(t('export.saved'), {
+              from: fmtBytes(r.sourceBytes), to: fmtBytes(total),
+              percent: String(Math.max(1, Math.round((total / r.sourceBytes) * 100))),
+            }));
+          }
           push('info', t('export.handoff'));
         } catch (e) { push('error', e && e.message ? e.message : t('generic.error')); }
         finally {
@@ -468,7 +488,11 @@ window.__ModuleLoader__.load({
               ? filteredCategories.length ? fill(t('export.results'), { n: filteredCategories.length, m: visibleItemCount }) : t('export.resultsEmpty')
               : fill(t('export.results'), { n: (inv.categories || []).length, m: allIds.length }))
           ) : null,
-          inv ? h('div', { className: 'dsh-am-scroll', tabIndex: 0, role: 'region', 'aria-label': t('export.scroll') }, h('div', { className: 'dsh-am-grid' }, filteredCategories.map(cat =>
+          inv ? h('div', { className: 'dsh-am-scroll', tabIndex: 0, role: 'region', 'aria-label': t('export.scroll') },
+            inv.categories && inv.categories.some(c => c.id === 'appearance' && (c.items || []).some(i => i.inUse !== true))
+              ? h('div', { className: 'dsh-am-note' }, t('export.appearanceNote'))
+              : null,
+            h('div', { className: 'dsh-am-grid' }, filteredCategories.map(cat =>
             h(CategoryCard, {
               key: cat.id, cat, selected, expanded, t,
               onToggleCat: () => toggleCat(cat),

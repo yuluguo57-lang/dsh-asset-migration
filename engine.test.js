@@ -5,8 +5,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { gunzipSync,gzipSync } from 'node:zlib'
 import * as zlib from 'node:zlib'
+import { decodeContainer, encodeContainer } from './container.js'
+import { decodeSession,frameSpans } from './sessionlog.js'
 import { projectKey } from './workspace.js'
-import { makeEngine } from './engine.js'
+import { makeEngine,MAX_PAYLOAD } from './engine.js'
 import { createHandler } from './index.js'
 
 const roots = where => ({home:where,profile:path.join(where,'profiles','desktop'),agents:path.join(where,'.agents'),deliverables:path.join(where,'migration-deliverables')})
@@ -40,9 +42,19 @@ test('round trip, no preflight writes, explicit conflict choices and backup',asy
 test('unsafe targets and tampered payload are rejected',async t=>{
  const [a,b]=await fixture(t);await put(a,'safe');const from=makeEngine(ctx,a),to=makeEngine(ctx,b)
  const {data}=await from.exportArchive(['skills']);
- const json=JSON.parse(gunzipSync(data));json.entries[0].relative='../outside';await assert.rejects(to.unpack(gzipSync(JSON.stringify(json))),/路径/)
- const tamper=JSON.parse(gunzipSync(data));tamper.entries[0].data=Buffer.from('fake').toString('base64');await assert.rejects(to.unpack(gzipSync(JSON.stringify(tamper))),/校验/)
- const duplicate=JSON.parse(gunzipSync(data));duplicate.entries.push({...duplicate.entries[0]});await assert.rejects(to.unpack(gzipSync(JSON.stringify(duplicate))),/重复/)
+ // Re-encode a v2 archive with the manifest or the payload bytes mutated.
+ // Entries are mutated in place so the encoder stamps the final offsets on the
+ // very objects that end up in the manifest.
+ const rebuild=async(mutate)=>{
+  const {manifest,payload}=await decodeContainer(data,MAX_PAYLOAD)
+  const next=structuredClone(manifest)
+  const bytes=next.entries.map(e=>Buffer.from(payload.subarray(e.offset,e.offset+e.length)))
+  await mutate(next,bytes)
+  return encodeContainer(next,next.entries.map((e,i)=>({entry:e,bytes:bytes[i]})))
+ }
+ await assert.rejects(to.unpack(await rebuild(m=>{m.entries[0].relative='../outside'})),/路径/)
+ await assert.rejects(to.unpack(await rebuild((m,b)=>{b[0][0]^=0xff})),/校验/)
+ await assert.rejects(to.unpack(await rebuild((m,b)=>{m.entries.push({...m.entries[0]});b.push(b[0])})),/重复/)
 })
 
 test('fetch transport coordinates chunked export and import',async t=>{
@@ -76,8 +88,17 @@ for (const compressed of [false,true]) test(`reopen a v4 workspace after mapping
  assert.equal(plan.public.relocated,1);assert.equal(plan.public.counts.new,1);assert.match(plan.public.warnings.join('\n'),/0\.2\.3/)
  assert.equal((await to.apply(plan.bundle,plan.rows,{},false)).applied,1)
  const canonical=await fs.realpath(next); const dest=path.join(b.home,'sessions',projectKey(canonical),session,name);const data=await fs.readFile(dest)
- assert.deepEqual(data.subarray(-tail.length),tail)
- const text=(compressed?Buffer.concat([zlib.zstdDecompressSync(data.subarray(0,-tail.length)),zlib.zstdDecompressSync(data.subarray(-tail.length))]):data).toString();assert.equal(JSON.parse(text.split('\n')[0]).cwd,canonical);assert.ok(text.endsWith(event.toString()))
+ // The restored log may be re-framed (header frame + one record frame), so the
+ // assertions are about content plus the two invariants DSH's reader enforces.
+ const restored=compressed?await decodeSession(data):data
+ const lines=restored.toString().split(String.fromCharCode(10)).filter(Boolean)
+ assert.equal(JSON.parse(lines[0]).cwd,canonical)
+ assert.equal(lines.at(-1),event.toString().trim())
+ if(compressed) {
+  const [first]=frameSpans(data)
+  const header=await zlib.zstdDecompressSync(data.subarray(first[0],first[1]))
+  assert.equal(header.indexOf(10),header.length-1,'first frame must be exactly one header line')
+ }
  const duplicate=await to.preview(bundle);assert.equal(duplicate.public.counts.blocked,1);assert.equal(duplicate.public.blocked.length,1);assert.ok(duplicate.public.blocked[0].reason)
  assert.equal((await to.preview(bundle,mapping)).public.counts.same,1)
 })

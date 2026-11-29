@@ -28,6 +28,7 @@
 import crypto from 'node:crypto';
 import * as zlib from 'node:zlib';
 import { promisify } from 'node:util';
+import { decodeSession } from './sessionlog.js';
 
 const MAX_SESSION = 64 * 1024 * 1024;
 const MAX_HEADER = 256 * 1024;
@@ -69,7 +70,13 @@ export async function relocateSessionHeader(item, target) {
     params: { [zlib.constants.ZSTD_c_checksumFlag]: 1 },
   }), item.bytes.subarray(frameEnd)]) : raw;
   if (output.length > MAX_SESSION) throw new Error('重定位后的会话过大');
-  return { ...item, bytes: output, digest: crypto.createHash('sha256').update(output).digest('hex') };
+  // A relocated log carries a different plaintext, so its content identity has to
+  // be recomputed; otherwise a second preview would mistake it for a conflict.
+  const next = { ...item, bytes: output, digest: crypto.createHash('sha256').update(output).digest('hex') };
+  if (item.encoding === 'session-jsonl' && compressed) {
+    next.payloadDigest = crypto.createHash('sha256').update(await decodeSession(output)).digest('hex');
+  }
+  return next;
 }
 
 const SESSION_RE = /^sessions\/([^/]+)\/([^/]+)\/(session\.v(\d+)\.jsonl(?:\.zstd)?)$/;

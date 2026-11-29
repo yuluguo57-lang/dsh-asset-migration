@@ -32,7 +32,7 @@ export function createHandler(engine) {
   if (p.action === 'export') {
    if (jobs.size >= LIMIT) throw Error('请先完成或取消其他备份操作')
    const x = await engine.exportArchive(p.categories, p.itemIds); const token = add({ type: 'export', data: x.data })
-   return { token, size: x.data.length, filename: x.filename, warnings: x.warnings }
+   return { token, size: x.data.length, sourceBytes: x.sourceBytes, filename: x.filename, warnings: x.warnings }
   }
   const j = jobs.get(p.token)
   if (!j) throw Error('备份操作不存在或已过期，请重试')

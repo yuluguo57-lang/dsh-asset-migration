@@ -1,10 +1,11 @@
 import * as fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import { gzip, gunzip } from 'node:zlib'
+import { gunzip } from 'node:zlib'
 import { promisify } from 'node:util'
-const compress = promisify(gzip)
 const decompress = promisify(gunzip)
+import { encodeContainer, decodeContainer, isV2 } from './container.js'
+import { repackSession, encodeSession, sessionDigest } from './sessionlog.js'
 import { scanFiles, validateFile } from './files.js'
 import { scanVirtual, validateVirtual, applyVirtual } from './virtual.js'
 import { validateScheduleAsset, scanSchedules, scheduleWorkspace, mapSchedule, scheduleAdapter, scheduleRow, scheduleDetails, applySchedule } from './schedules.js'
@@ -15,9 +16,13 @@ import { scanMemory, validateMemory, reconnectGuidance } from './memory.js'
 import { listSourceWorkspaces, validateMapping, transformSessionItems, relocateSessionHeader } from './workspace.js'
 
 export const MAX_ARCHIVE = 128 * 1024 * 1024
-const MAX_RAW = 180 * 1024 * 1024
+// The v2 container stores session logs as decoded JSONL (see ./sessionlog.js),
+// so the inflated payload is several times the on-disk size by design.
+const MAX_PAYLOAD = 512 * 1024 * 1024
+export { MAX_PAYLOAD }
 const MAX_FILE = 64 * 1024 * 1024
 const MAX_ENTRIES = 12000
+const SESSION_ARCHIVE = /^sessions\/[^/]+\/[^/]+\/session\.v\d+\.jsonl\.zstd$/
 export const categories = [
  ['plugins','已安装插件','注册表插件的版本和启用状态；本地或非注册表来源须手动重装'],
  ['workspaces','工作区列表','恢复侧栏中的工作区名称和登记；需指定新机上已有的目录，不复制项目内容'],
@@ -144,12 +149,21 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
     items.push(a)
    } catch { notes.push(`跳过不可移植或超限的资产：${a.label}`) }
   }
+  // Appearance media is mostly photographs: solid compression cannot shrink it,
+  // while only the image referenced by chat-wallpaper.json is actually shown.
+  // Flag the one in use so the UI can offer the small-but-faithful choice.
+  if(items.some(a=>a.category==='appearance')) {
+   const config=items.find(a=>a.category==='appearance'&&a.kind==='file'&&a.relative==='chat-wallpaper.json')
+   let active=null
+   if(config) try { const cfg=JSON.parse((await regular(await sourcePath(config)))?.toString('utf8')??'{}'); if(typeof cfg.image==='string'&&cfg.image) active=cfg.image.split(/[\\/]/).at(-1) } catch {}
+   for(const a of items) if(a.category==='appearance') a.inUse=a.relative==='chat-wallpaper.json'||(!!active&&a.relative===`chat-wallpaper/${active}`)
+  }
   return {items,notes}
  }
  const source = () => ({createdAt:new Date().toISOString(),platform:process.platform,profile:path.basename(roots.profile),dshVersion})
  async function inventory() {
   const {items,notes}=await catalog()
-  return {categories:categories.map(([id,label,description])=>{ const selected=items.filter(a=>a.category===id); return {id,label,description,count:selected.length,bytes:selected.reduce((sum,a)=>sum+a.bytes,0),unavailable:!selected.length,items:selected.map(a=>({id:idOf(a),label:a.label,bytes:a.bytes}))} }),warnings:[...warnings,...notes.slice(0,30)],maxArchiveBytes:MAX_ARCHIVE}
+  return {categories:categories.map(([id,label,description])=>{ const selected=items.filter(a=>a.category===id); return {id,label,description,count:selected.length,bytes:selected.reduce((sum,a)=>sum+a.bytes,0),unavailable:!selected.length,items:selected.map(a=>({id:idOf(a),label:a.label,bytes:a.bytes,inUse:a.inUse===true}))} }),warnings:[...warnings,...notes.slice(0,30)],maxArchiveBytes:MAX_ARCHIVE}
  }
  async function exportArchive(ids,itemIds) {
   if(!Array.isArray(ids)||ids.some(x=>!categories.some(([id])=>id===x)) || (itemIds!==undefined&&!Array.isArray(itemIds)))throw Error('无效的导出选择')
@@ -157,25 +171,84 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
   const {items,notes}=await catalog(picked({category:'deliverables',key:''}) || itemIds?.some(x=>typeof x==='string'&&x.startsWith('deliverables:')), picked({category:'memory',key:'memory:hindsight-reconnect'}), ids.includes('schedules') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('schedules:')), ids.includes('workspaces') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('workspaces:')), ids.includes('dependencies') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('dependencies:')), ids.includes('instructions') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('instructions:'))); const selected=items.filter(picked)
   if(!selected.length)throw Error('请至少选择一项可迁移资产')
   if(selected.length>MAX_ENTRIES||selected.reduce((sum,a)=>sum+a.bytes,0)>MAX_ARCHIVE)throw Error('本次选择太大，请分批导出')
-  const entries=[]; let total=0
+  const entries=[]; const parts=[]; let total=0, payloadBytes=0
   for(const a of selected) {
    const row=clean(a)
    if(a.kind==='file') {
     let bytes; try { bytes=await regular(await sourcePath(a)) } catch(e) { notes.push(`文件发生变化或不可读：${a.label}（${e.code??e.message}）`); continue }
     if(!bytes){notes.push(`文件消失：${a.label}`);continue}
-    total+=bytes.length; row.data=bytes.toString('base64'); row.digest=hash(bytes)
-   } else total+=a.bytes
+    total+=bytes.length
+    let stored=bytes; row.digest=hash(bytes)
+    if(a.category==='sessions'&&SESSION_ARCHIVE.test(a.relative)) {
+     // Session logs are stored as their decoded JSONL and re-framed on import:
+     // the frames are an append-only artefact, and collapsing them before the
+     // solid compression step is where most of the size saving comes from.
+     const repacked=await repackSession(bytes)
+     if(repacked.ok){
+      stored=repacked.plaintext
+      // The payload carries the decoded JSONL, so two identities are needed:
+      // `payloadDigest` verifies the stored bytes, `digest` identifies the file
+      // as it is written on disk (the re-framed log).
+      row.payloadDigest=repacked.digest; row.digest=hash(repacked.stored); row.encoding='session-jsonl'
+     } else notes.push(`会话按原始字节备份：${a.label}（${repacked.reason}）`)
+    }
+    payloadBytes+=stored.length; parts.push({entry:row,bytes:stored})
+   } else { total+=a.bytes; payloadBytes+=a.bytes }
    if(total>MAX_ARCHIVE)throw Error('本次选择太大，请分批导出')
    entries.push(row)
   }
+  if(payloadBytes>MAX_PAYLOAD)throw Error('本次选择的解包体积超过上限，请分批导出')
   if(!entries.length)throw Error(notes.at(-1)??'所选资产已不可用，请刷新盘点')
-  const created=source(); const raw=Buffer.from(JSON.stringify({format:'dsh-asset-migration',version:1,source:created,entries,notices:notes.slice(0,30)}))
-  if(raw.length>MAX_RAW)throw Error('备份索引超过上限，请分批导出')
-  const data=await compress(raw,{level:3}); if(data.length>MAX_ARCHIVE)throw Error('压缩包超过 128 MiB，请分批导出')
-  return {data,filename:`DSH-${created.createdAt.slice(0,10)}.dshpack`,warnings:[...warnings,...notes.slice(0,30)]}
+  const created=source()
+  const data=await encodeContainer({format:'dsh-asset-migration',version:2,source:created,entries,notices:notes.slice(0,30)},parts)
+  if(data.length>MAX_ARCHIVE)throw Error('压缩包超过 128 MiB，请分批导出')
+  return {data,filename:`DSH-${created.createdAt.slice(0,10)}.dshpack`,warnings:[...warnings,...notes.slice(0,30)],sourceBytes:total}
  }
  async function unpack(data) {
-  let doc; try { doc=JSON.parse(await decompress(data,{maxOutputLength:MAX_RAW})) } catch {throw Error('备份损坏、不受支持或超出解压上限')}
+  if(!Buffer.isBuffer(data)||!data.length)throw Error('备份文件为空')
+  if(isV2(data))return unpackV2(data)
+  return unpackLegacy(data)
+ }
+ async function unpackV2(data) {
+  const {manifest,payload,manifestEnd}=await decodeContainer(data,MAX_PAYLOAD)
+  if(manifest?.format!=='dsh-asset-migration'||manifest.version!==2||!pkg(manifest.source)||!Array.isArray(manifest.entries)||!manifest.entries.length||manifest.entries.length>MAX_ENTRIES)throw Error('不是受支持的 DSH 资产备份')
+  // Map every entry to its slice of the payload, then verify sizes and digests.
+  const slices=new Map()
+  for(const a of manifest.entries) {
+   fileEntry(a)
+   if(a.kind!=='file')continue
+   if(!Number.isSafeInteger(a.offset)||!Number.isSafeInteger(a.length)||a.offset<manifestEnd||a.length<=0||a.offset+a.length>payload.length)throw Error('备份条目定位无效')
+   slices.set(a.key,payload.subarray(a.offset,a.offset+a.length))
+  }
+  const selected=new Set(), paths=new Set(); let bytes=0
+  const items=await Promise.all(manifest.entries.map(async a=>{
+   const k=keyOf(a); if(selected.has(k))throw Error('备份有重复资产'); selected.add(k)
+   const row=clean(a)
+   if(a.kind==='file') {
+    const dest=`${a.root}/${a.relative}`.normalize('NFC').toLowerCase(); if(paths.has(dest))throw Error('备份有重复目标路径'); paths.add(dest)
+    const stored=slices.get(a.key); if(!stored||typeof a.digest!=='string')throw Error('备份文件无效')
+    if(a.encoding==='session-jsonl') {
+     if(!SESSION_ARCHIVE.test(a.relative))throw Error('会话编码与文件不匹配')
+     if(stored.length>MAX_PAYLOAD)throw Error('会话超出上限')
+     if(typeof a.payloadDigest!=='string'||hash(stored)!==a.payloadDigest)throw Error('备份文件校验失败')
+     // Re-frame into the append-only log DSH appends to, and prove it decodes.
+     let frame
+     try { frame=await encodeSession(stored) } catch(e) { throw Error(`会话无法重建（${e.message}）`) }
+     row.bytes=frame; row.digest=hash(frame); row.payloadDigest=a.payloadDigest; row.encoding='session-jsonl'
+     bytes+=stored.length
+    } else {
+     if(stored.length>MAX_FILE||hash(stored)!==a.digest)throw Error('备份文件校验失败')
+     row.bytes=stored; row.digest=a.digest; bytes+=stored.length
+    }
+   } else { row.digest=hash(stable(a.value)); bytes+=Buffer.byteLength(stable(a.value)) }
+   if(bytes>MAX_PAYLOAD)throw Error('解包后的资产超过上限')
+   return row
+  }))
+  const src=Object.fromEntries(['createdAt','platform','profile','dshVersion'].map(k=>[k,typeof manifest.source[k]==='string'?manifest.source[k].slice(0,100):'']))
+  return {source:src,items,notices:Array.isArray(manifest.notices)?manifest.notices.slice(0,30).filter(x=>typeof x==='string').map(x=>x.slice(0,300)):[]}
+ }
+ async function unpackLegacy(data) {
+  const doc=JSON.parse(await decompress(data,{maxOutputLength:MAX_PAYLOAD}))
   if(doc?.format!=='dsh-asset-migration'||doc.version!==1||!pkg(doc.source)||!Array.isArray(doc.entries)||!doc.entries.length||doc.entries.length>MAX_ENTRIES)throw Error('不是受支持的 DSH 资产备份')
   const selected=new Set(); const paths=new Set(); let bytes=0
   const items=doc.entries.map(a=>{
@@ -186,7 +259,7 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
     if(typeof a.data!=='string'||a.data.length>Math.ceil(MAX_FILE/3)*4||typeof a.digest!=='string')throw Error('备份文件无效')
     row.bytes=Buffer.from(a.data,'base64'); if(row.bytes.length>MAX_FILE||row.bytes.toString('base64')!==a.data||hash(row.bytes)!==a.digest)throw Error('备份文件校验失败'); row.digest=a.digest; bytes+=row.bytes.length
    } else { row.digest=hash(stable(a.value)); bytes+=Buffer.byteLength(stable(a.value)) }
-   if(bytes>MAX_ARCHIVE)throw Error('解包后的资产超过上限')
+   if(bytes>MAX_PAYLOAD)throw Error('解包后的资产超过上限')
    return row
   })
   const src=Object.fromEntries(['createdAt','platform','profile','dshVersion'].map(k=>[k,typeof doc.source[k]==='string'?doc.source[k].slice(0,100):'']))
@@ -216,10 +289,26 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
     else if(a.category==='schedules') Object.assign(row,scheduleRow(adapter,a,dshVersion))
    else if(a.kind==='virtual') { const v=map.get(keyOf(a)); if(v){row.localDigest=hash(stable(v.value));row.localValue=v.value} }
    else {
-    try { const p=await safePath(roots[a.root],a.relative); const b=await regular(p); if(b){row.localDigest=hash(b);row.localBytes=b.length} }
+    try {
+     const p=await safePath(roots[a.root],a.relative); const b=await regular(p)
+     if(b) {
+      row.localBytes=b.length; row.localDigest=hash(b)
+      // Session logs also need a content identity: the frame layout on disk is an
+      // append-only artefact, so two logs carrying the same records are the same
+      // session even when DSH appended different batches. `localDigest` stays the
+      // raw byte hash because apply() re-checks it to detect concurrent writes.
+      if(a.encoding==='session-jsonl') row.localContentDigest=(await sessionDigest(b))??null
+     }
+    }
     catch {row.status='blocked'}
    }
-   if(row.localDigest)row.status=row.localDigest===a.digest?'same':'conflict'
+   if(row.status!=='blocked'&&row.localDigest) {
+    const identity=a.encoding==='session-jsonl'?(a.payloadDigest??a.digest):a.digest
+    const local=a.encoding==='session-jsonl'?row.localContentDigest:row.localDigest
+    // A session log whose frames cannot be decoded is not provably identical, so
+    // it counts as a conflict rather than silently replacing or skipping it.
+    row.status=local&&local===identity?'same':'conflict'
+   }
    rows.push(row)
   }
   return {rows,adapter}
