@@ -416,18 +416,6 @@ try {
   $login = & gh api user --jq '.login' 2>$null
   if (-not $login) { Fail 'gh is not authenticated; run gh auth login first' }
 
-  $latest = (& git tag --list 'v*' --sort=-v:refname | Select-Object -First 1)
-  if ($latest) {
-    $ahead = [int](& git rev-list --count "$latest..HEAD")
-    if ($tag -eq $latest -and -not $Force) {
-      if ($ahead -eq 0) { Fail "No new commits since $latest; nothing to release. Use -Force to republish." }
-      Fail "Tag $tag already exists. Bump package.json version or use -Force."
-    }
-  }
-  if (& git rev-parse -q --verify "refs/tags/$tag" 2>$null -and -not $Force) {
-    Fail "Local tag $tag exists. Bump version or use -Force."
-  }
-
   Step "Version $version (tag $tag), account $login"
   Initialize-Api
   $script:Reachable = -not $ApiOnly -and (Test-GitHubReachable)
@@ -465,6 +453,18 @@ try {
     }
     Write-Host 'SelfTest passed; nothing was released.' -ForegroundColor Green
     return
+  }
+
+  $latest = (& git tag --list 'v*' --sort=-v:refname | Select-Object -First 1)
+  if ($latest) {
+    $ahead = [int](& git rev-list --count "$latest..HEAD")
+    if ($tag -eq $latest -and -not $Force) {
+      if ($ahead -eq 0) { Fail "No new commits since $latest; nothing to release. Use -Force to republish." }
+      Fail "Tag $tag already exists. Bump package.json version or use -Force."
+    }
+  }
+  if (& git rev-parse -q --verify "refs/tags/$tag" 2>$null -and -not $Force) {
+    Fail "Local tag $tag exists. Bump version or use -Force."
   }
 
   if (-not $Notes) { $Notes = Get-Content -Raw -LiteralPath (Join-Path $script:Root 'README.md') }
