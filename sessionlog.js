@@ -105,8 +105,18 @@ export async function encodeSession(plaintext) {
   if (end < 0 || end !== plaintext.length - 1 && end > 1024 * 1024) throw Error('会话缺少独立头部行');
   const header = plaintext.subarray(0, end + 1);
   const body = plaintext.subarray(end + 1);
-  const frames = [await zstdCompress(header, params(12, 27))];
-  if (body.length) frames.push(await zstdCompress(body, params(12, 27)));
+  // FIX (host OOM / exit 0xE0000008): windowLog 27 reserves a 128 MiB zstd
+  // compression window per call. Sessions are re-framed into small independent
+  // frames, so a 1 MiB window (windowLog 20) keeps the ratio virtually identical
+  // while capping memory. Combined with the sequential unpack in engine.js this
+  // prevents the host from being killed during import.
+  const ZSTD_WINDOW_LOG = 20;
+  // FIX (speed): level 12 buys negligible extra ratio on already-decoded JSONL
+  // but dominates import time. Level 6 keeps the small 1 MiB window (memory is
+  // unchanged) while compressing several times faster.
+  const ZSTD_LEVEL = 6;
+  const frames = [await zstdCompress(header, params(ZSTD_LEVEL, ZSTD_WINDOW_LOG))];
+  if (body.length) frames.push(await zstdCompress(body, params(ZSTD_LEVEL, ZSTD_WINDOW_LOG)));
   return Buffer.concat(frames);
 }
 

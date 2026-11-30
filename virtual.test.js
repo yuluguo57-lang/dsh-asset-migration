@@ -110,8 +110,8 @@ test('applySettings uses revision guard and skips secret namespaces', async () =
   let r = await applyVirtual(ctx, item, {})
   assert.equal(r.applied, true)
   assert.deepEqual(s.settingsUpdates[0], ['ui-settings-general', { theme: 'light', language: 'en' }, 3])
-  ctx.settings.describe = () => [{ ns: 'api-bridge', user: {}, revision: 1, secrets: [{ path: ['apiKey'], set: true }] }]
-  r = await applyVirtual(ctx, { category: 'settings', key: 'api-bridge', label: 'x', value: { theme: 'dark' } }, {})
+  ctx.settings.describe = () => [{ ns: 'ui-bridge', user: {}, revision: 1, secrets: [{ path: ['apiKey'], set: true }] }]
+  r = await applyVirtual(ctx, { category: 'settings', key: 'ui-bridge', label: 'x', value: { theme: 'dark' } }, {})
   assert.equal(r.applied, false); assert.match(r.warning, /敏感字段/)
 })
 

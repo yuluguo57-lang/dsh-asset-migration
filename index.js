@@ -11,13 +11,23 @@ import { makeEngine, MAX_ARCHIVE } from './engine.js'
 // lazily via ctx.get() below instead of listed here.
 export const inject = ['connection', 'pluginManager']
 const ROUTE = '/api/asset-migration'
-const CHUNK = 256 * 1024
+const CHUNK = 1024 * 1024
 const TTL = 20 * 60 * 1000
 const LIMIT = 2
 const failure = message => ({ ok: false, error: { code: 'asset-migration/error', message, details: {} } })
 
 export function createHandler(engine) {
- const jobs = new Map(); let busy = false; let closed = false
+ const jobs = new Map(); let closed = false; let tail = Promise.resolve()
+ // Shared progress snapshot. The read-only `progress` action bypasses the
+ // serialization queue, so the UI can poll it while a long upload/unpack/apply
+ // is in flight instead of being rejected by the old global `busy` flag.
+ const progress = { phase: 'idle', label: '', done: 0, total: 0, ts: Date.now() }
+ const report = (phase, done, total, label) => {
+   progress.phase = phase; progress.label = label || ''
+   progress.done = Number.isFinite(done) ? done : 0
+   progress.total = Number.isFinite(total) ? total : 0
+   progress.ts = Date.now()
+ }
  const dispose = () => { closed = true; jobs.clear() }
  const sweep = () => { const t = Date.now(); for (const [id, j] of jobs) if (!j.running && t - j.time > TTL) jobs.delete(id) }
  const add = job => { if (closed) throw Error('插件正在卸载'); if (jobs.size >= LIMIT) throw Error('请先完成或取消其他备份操作'); const id = randomUUID(); jobs.set(id, { ...job, time: Date.now() }); return id }
@@ -37,37 +47,48 @@ export function createHandler(engine) {
   const j = jobs.get(p.token)
   if (!j) throw Error('备份操作不存在或已过期，请重试')
   j.time = Date.now()
-  if (p.action === 'discard') { jobs.delete(p.token); return {} }
+  if (p.action === 'discard') { jobs.delete(p.token); report('idle', 0, 0, ''); return {} }
   if (p.action === 'read' && j.type === 'export') {
    if (!Number.isSafeInteger(p.offset) || p.offset < 0 || p.offset >= j.data.length) throw Error('下载位置无效')
    const end = Math.min(j.data.length, p.offset + CHUNK)
+   report('download', end, j.data.length, '')
    return { data: j.data.subarray(p.offset, end).toString('base64'), nextOffset: end }
   }
   if (p.action === 'upload' && j.type === 'import' && !j.bundle) {
    if (j.offset !== p.offset || typeof p.data !== 'string' || p.data.length > Math.ceil(CHUNK / 3) * 4) throw Error('上传片段位置或大小无效')
    const b = Buffer.from(p.data, 'base64'); if (!b.length || b.length > CHUNK || b.toString('base64') !== p.data || j.offset + b.length > j.size) throw Error('上传片段无效')
-   j.offset += b.length; j.chunks.push(b); return { nextOffset: j.offset }
+   j.offset += b.length; j.chunks.push(b); report('upload', j.offset, j.size, '')
+   return { nextOffset: j.offset }
   }
   if (p.action === 'preview' && j.type === 'import' && j.offset === j.size) {
-   if (!j.bundle) { j.bundle = await engine.unpack(Buffer.concat(j.chunks, j.size)); j.chunks = [] }
+   if (!j.bundle) { report('unpack', 0, 0, '正在解包备份'); j.bundle = await engine.unpack(Buffer.concat(j.chunks, j.size), (done, total) => report('unpack', done, total, '正在解包备份')); j.chunks = [] }
    j.rows = null; j.previewId = null
+   report('preview', 0, 0, '正在预检导入方案')
    const r = await engine.preview(j.bundle, p.mapping)
    j.rows = r.rows; j.plannedBundle = r.bundle ?? j.bundle; j.previewId = randomUUID()
+   report('idle', 0, 0, '')
    return { token: p.token, previewId: j.previewId, ...r.public }
   }
   if (p.action === 'apply' && j.type === 'import' && j.rows) {
    if (p.previewId !== j.previewId) throw Error('预检已更新，请重新检查导入方案')
    if (p.trust !== true) throw Error('请确认备份来源可信')
    j.running = true
-   try { const r = await engine.apply(j.plannedBundle, j.rows, p.choices, p.allowPlugins); jobs.delete(p.token); return r } finally { j.running = false }
+   try { const r = await engine.apply(j.plannedBundle, j.rows, p.choices, p.allowPlugins, (done, total) => report('apply', done, total, '正在导入资产')); jobs.delete(p.token); report('idle', 0, 0, ''); return r } finally { j.running = false }
   }
   throw Error('备份操作顺序不正确')
  }
- const handle = async p => {
-  if (closed) return failure('插件正在卸载')
-  if (busy) return failure('迁移操作正在执行，请稍后重试')
-  busy = true
-  try { return { ok: true, value: await dispatch(p) } } catch (e) { return failure(e instanceof Error ? e.message : '迁移操作未能完成') } finally { busy = false }
+ const run = async p => {
+  try { return { ok: true, value: await dispatch(p) } }
+  catch (e) { return failure(e instanceof Error ? e.message : '迁移操作未能完成') }
+ }
+ // Read-only `progress` bypasses the queue so the UI can poll while a long
+ // operation runs; every other action serializes onto `tail` instead of being
+ // rejected, eliminating the false "迁移操作正在执行" error.
+ const handle = p => {
+  if (closed) return Promise.resolve(failure('插件正在卸载'))
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return run(p)
+  if (p.action === 'progress') return Promise.resolve({ ok: true, value: { ...progress, stalled: Date.now() - progress.ts > 60000 } })
+  const result = tail.then(() => run(p)); tail = result.catch(() => {}); return result
  }
  // Exact fetch route on the shared /api channel. The Gateway owns the single
  // intercept('/api') slot, so a fetch route is the supported extension point.

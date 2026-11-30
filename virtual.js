@@ -40,6 +40,11 @@ const SENSITIVE = /(key|token|secret|password|passwd|auth|credential|login|cooki
 const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const RACE_NOTE = '插件操作不可回滚，且可能与其他变更并发；操作前应停止其他插件管理任务'
 const NONTRANSACTIONAL_NOTE = '插件变更不参与文件回滚，失败或中断时需在插件管理中人工核对'
+// FIX: interface / model / account settings are device-bound. Restoring them
+// from another device can point the host at an unauthenticated provider (e.g.
+// a DeepSeek account returning 403) and destabilise the running host.
+const RUNTIME_SETTING_NS = /(?:^llm(?:-|$)|model|account|provider|credential|connect|api)/i
+const RUNTIME_SETTING_FIELD = /^(?:baseURL|url|endpoint|api|apiKeyEnv|models|modelsMaxAgeMs|modelsTimeoutMs|provider|region|retryPolicy)$/i
 
 const isPlain = (v) => {
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return false
@@ -50,6 +55,17 @@ const isPlain = (v) => {
 function errText(e) {
   if (e && typeof e === 'object') return String(e.code || e.message || '未知错误').slice(0, 200)
   return String(e).slice(0, 200)
+}
+
+// FIX: keep device-bound interface/account fields out of imported settings.
+function portableSettingPatch(value) {
+  if (!isPlain(value)) return {}
+  const out = {}
+  for (const [k, v] of Object.entries(value)) {
+    if (RUNTIME_SETTING_FIELD.test(k)) continue
+    out[k] = v
+  }
+  return out
 }
 
 /** Clone a value only if it is lossless JSON data of a bounded shape. */
@@ -338,15 +354,25 @@ async function applySettings(ctx, item) {
   if (!settings || typeof settings.describe !== 'function' || typeof settings.update !== 'function') {
     return { applied: false, warning: '当前设备不支持设置导入' }
   }
+  // FIX: interface / account / model configuration is device-bound. Restoring
+  // it from another device can point the host at an unauthenticated provider
+  // (e.g. a DeepSeek account returning 403) or install an aggressive model-list
+  // refresh interval, which spins the listing cache and can crash the host.
+  if (RUNTIME_SETTING_NS.test(item.key)) {
+    return { applied: false, warning: '该项属于本机接口/账号/模型配置，按设备绑定策略跳过' }
+  }
   const descriptors = settings.describe({ redactSecrets: true })
   const current = Array.isArray(descriptors) ? descriptors.find((d) => isPlain(d) && d.ns === item.key) : null
   if (!current) return { applied: false, warning: '目标设备没有对应的设置项' }
   if (Array.isArray(current.secrets) && current.secrets.length) {
     return { applied: false, warning: '该项含敏感字段，已跳过' }
   }
-  if (equalJson(current.user, item.value)) return { applied: false }
+  // Strip runtime fields defensively: older backups may still carry them.
+  const patch = portableSettingPatch(item.value)
+  if (!Object.keys(patch).length) return { applied: false, warning: '该项仅含设备绑定字段，已跳过' }
+  if (equalJson(current.user, patch)) return { applied: false }
   try {
-    await settings.update(item.key, item.value, current.revision)
+    await settings.update(item.key, patch, current.revision)
     return { applied: true }
   } catch (e) {
     if (e?.code === 'SETTINGS_CONFLICT') {
@@ -366,6 +392,14 @@ async function applyModel(ctx, item) {
   if (current && current.provider === wanted.provider && current.model === wanted.model &&
       (current.reasoningEffort || undefined) === (wanted.reasoningEffort || undefined)) {
     return { applied: false }
+  }
+  // FIX: never switch the default provider on import. Model endpoints and
+  // account/login state are device-bound; switching to a provider whose
+  // account is not authenticated on this device (e.g. returns 403) spins the
+  // model-listing refresh loop and can crash the host. Only apply a model
+  // change WITHIN the current provider; cross-provider switches are skipped.
+  if (current && current.provider && current.provider !== wanted.provider) {
+    return { applied: false, warning: `已跳过跨供应商默认模型切换（本机 ${current.provider} → 备份 ${wanted.provider}）；请在 DSH 设置中手动更改` }
   }
   try {
     await model.saveSelection({ ...wanted })

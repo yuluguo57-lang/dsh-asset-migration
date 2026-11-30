@@ -204,12 +204,12 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
   if(data.length>MAX_ARCHIVE)throw Error('压缩包超过 128 MiB，请分批导出')
   return {data,filename:`DSH-${created.createdAt.slice(0,10)}.dshpack`,warnings:[...warnings,...notes.slice(0,30)],sourceBytes:total}
  }
- async function unpack(data) {
+ async function unpack(data, onProgress) {
   if(!Buffer.isBuffer(data)||!data.length)throw Error('备份文件为空')
-  if(isV2(data))return unpackV2(data)
+  if(isV2(data))return unpackV2(data, onProgress)
   return unpackLegacy(data)
  }
- async function unpackV2(data) {
+ async function unpackV2(data, onProgress) {
   const {manifest,payload,manifestEnd}=await decodeContainer(data,MAX_PAYLOAD)
   if(manifest?.format!=='dsh-asset-migration'||manifest.version!==2||!pkg(manifest.source)||!Array.isArray(manifest.entries)||!manifest.entries.length||manifest.entries.length>MAX_ENTRIES)throw Error('不是受支持的 DSH 资产备份')
   // Map every entry to its slice of the payload, then verify sizes and digests.
@@ -221,7 +221,16 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
    slices.set(a.key,payload.subarray(a.offset,a.offset+a.length))
   }
   const selected=new Set(), paths=new Set(); let bytes=0
-  const items=await Promise.all(manifest.entries.map(async a=>{
+  // FIX (host OOM / exit 0xE0000008): the original code ran encodeSession() for
+  // every session concurrently via Promise.all. Each encodeSession allocates a
+  // zstd compression window (windowLog 27 => 128 MiB); with dozens of sessions
+  // this commits several GiB at once and the Electron host is killed with
+  // kOomExceptionCode (3758096392). Process entries one at a time so at most a
+  // single compression window is live. Verification and digests are unchanged.
+  const items=[]; let unpacked=0; const totalEntries=manifest.entries.length
+  for(const a of manifest.entries) {
+   if(onProgress && (unpacked % 4 === 0 || unpacked === totalEntries)) onProgress(unpacked, totalEntries)
+   unpacked++
    const k=keyOf(a); if(selected.has(k))throw Error('备份有重复资产'); selected.add(k)
    const row=clean(a)
    if(a.kind==='file') {
@@ -242,8 +251,9 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
     }
    } else { row.digest=hash(stable(a.value)); bytes+=Buffer.byteLength(stable(a.value)) }
    if(bytes>MAX_PAYLOAD)throw Error('解包后的资产超过上限')
-   return row
-  }))
+   items.push(row)
+  }
+  if(onProgress) onProgress(totalEntries, totalEntries)
   const src=Object.fromEntries(['createdAt','platform','profile','dshVersion'].map(k=>[k,typeof manifest.source[k]==='string'?manifest.source[k].slice(0,100):'']))
   return {source:src,items,notices:Array.isArray(manifest.notices)?manifest.notices.slice(0,30).filter(x=>typeof x==='string').map(x=>x.slice(0,300)):[]}
  }
@@ -359,20 +369,21 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
    const dependencies=await checkDependencies(ctx,bundle.items.filter(a=>a.category==='dependencies'))
    const models=bundle.items.filter(a=>a.category==='models').map(a=>({provider:a.value.provider,model:a.value.model,status:modelRoute(ctx,a.value.provider)}))
    const instructions=bundle.items.filter(a=>a.category==='instructions').map(a=>({id:idOf(a),filename:a.value.filename,source:a.value.sourceCwd}))
-   return {rows,bundle,public:{source:bundle.source,hasPluginChanges:rows.some(r=>r.a.category==='plugins'&&['new','conflict'].includes(r.status)),workspaces,dependencies,models,instructions,blocked,registrations:rows.filter(r=>r.a.category==='workspaces').map(r=>({id:r.id,title:r.a.value.title,target:r.workspaceTarget,status:r.status,reason:r.reason})),schedules,relocated,failed,mapping:Object.fromEntries(mappings),counts,guidance:rows.filter(r=>r.a.category==='memory').flatMap(r=>reconnectGuidance(r.a)),conflicts:rows.filter(r=>r.status==='conflict').map(r=>({id:r.id,category:r.a.category,label:r.a.label,local:r.a.kind==='virtual'?summarize(r.localValue):`${r.localBytes} B · ${r.localDigest.slice(0,12)}`,incoming:r.a.kind==='virtual'?summarize(r.a.value):`${r.a.bytes.length} B · ${r.a.digest.slice(0,12)}`})),warnings:[...warnings,...(bundle.source.dshVersion&&dshVersion&&bundle.source.dshVersion!==dshVersion?[`源 DSH ${bundle.source.dshVersion}，目标 DSH ${dshVersion}；请优先在相同版本恢复，插件仍由目标 DSH 检查兼容性。`]:[]),...(bundle.notices??[]),...notices,...rows.filter(r=>r.status==='blocked').slice(0,20).map(r=>`目标不可安全写入：${r.a.label}`)]}}
+   return {rows,bundle,public:{source:bundle.source,hasPluginChanges:rows.some(r=>r.a.category==='plugins'&&r.status==='conflict'),workspaces,dependencies,models,instructions,blocked,registrations:rows.filter(r=>r.a.category==='workspaces').map(r=>({id:r.id,title:r.a.value.title,target:r.workspaceTarget,status:r.status,reason:r.reason})),schedules,relocated,failed,mapping:Object.fromEntries(mappings),counts,guidance:rows.filter(r=>r.a.category==='memory').flatMap(r=>reconnectGuidance(r.a)),conflicts:rows.filter(r=>r.status==='conflict').map(r=>({id:r.id,category:r.a.category,label:r.a.label,local:r.a.kind==='virtual'?summarize(r.localValue):`${r.localBytes} B · ${r.localDigest.slice(0,12)}`,incoming:r.a.kind==='virtual'?summarize(r.a.value):`${r.a.bytes.length} B · ${r.a.digest.slice(0,12)}`})),warnings:[...warnings,...(bundle.source.dshVersion&&dshVersion&&bundle.source.dshVersion!==dshVersion?[`源 DSH ${bundle.source.dshVersion}，目标 DSH ${dshVersion}；请优先在相同版本恢复，插件仍由目标 DSH 检查兼容性。`]:[]),...(bundle.notices??[]),...notices,...rows.filter(r=>r.status==='blocked').slice(0,20).map(r=>`目标不可安全写入：${r.a.label}`)]}}
  }
- async function apply(bundle,previous,choices,allowPlugins) {
+ async function apply(bundle,previous,choices,allowPlugins,onProgress) {
   if(!pkg(choices)||typeof allowPlugins!=='boolean')throw Error('请先确认导入选项')
   const {rows:now,adapter}=await plan(bundle); if(now.some((r,i)=>r.localDigest!==previous[i]?.localDigest||r.status!==previous[i]?.status||r.workspaceTarget!==previous[i]?.workspaceTarget))throw Error('目标状态已变化，请重新预检')
   for(const r of now) if(r.status==='conflict'&&has(choices,r.id)&&!['local','incoming'].includes(choices[r.id]))throw Error('无效的冲突选项')
   const work=now.filter(r=>r.status==='new'||r.status==='conflict'&&has(choices,r.id)&&choices[r.id]==='incoming'); let skipped=now.length-work.length, applied=0, restartRequired=false, pausedSchedules=0; const notes=[], issues=now.filter(r=>r.status==='blocked').map(r=>issue(r)); const reject=(r,why,code)=>{skipped++;issues.push(issue(r,why,code))}
-  const written=[]; const recovery=`migration-recovery/${randomUUID()}`
+  const written=[]; const recovery=`migration-recovery/${randomUUID()}`; let appliedDone=0; const appliedTotal=work.length
+  const tick=()=>{ appliedDone++; if(onProgress && (appliedDone % 2 === 0 || appliedDone === appliedTotal)) onProgress(appliedDone, appliedTotal) }
   try {
    for(const r of work.filter(x=>x.a.kind==='file')) {
     const a=r.a; const p=await safePath(roots[a.root],a.relative,true); const old=await regular(p)
     if((old===null?null:hash(old))!==r.localDigest)throw Error('目标在预检后发生变化，请重新预检')
     if(old!==null){const ticket=await safePath(roots.home,`${recovery}/${a.root}/${a.relative}`,true);await fs.writeFile(ticket,old,{flag:'wx',mode:0o600})}
-    await replace(p,a.bytes,r.localDigest); written.push({p,old,digest:a.digest}); applied++; restartRequired=true
+    await replace(p,a.bytes,r.localDigest); written.push({p,old,digest:a.digest}); applied++; restartRequired=true; tick()
    }
   } catch(e) {
    let failed=0
@@ -383,14 +394,17 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
   for(const r of work.filter(x=>x.a.category==='workspaces').reverse()) {
     try {const result=await applyWorkspaceAsset(ctx,r.a,r.workspaceTarget); if(result.applied)applied++; else reject(r,result.warning)}
     catch {reject(r,'未能恢复工作区登记')}
+    tick()
    }
    for(const row of work.filter(x=>x.a.kind==='virtual'&&x.a.category!=='workspaces').sort((a,b)=>Number(b.a.category==='plugins')-Number(a.a.category==='plugins'))) {
+    tick()
     const {a}=row
-    if(a.category==='plugins'&&!allowPlugins){reject(row,'未允许修改已安装插件','plugin-permission');continue}
+    if(a.category==='plugins'&&!allowPlugins&&row.status!=='new'){reject(row,'未允许修改已安装插件','plugin-permission');continue}
     if(a.category==='models'&&modelRoute(ctx,a.value.provider)!=='registered'){reject(row,'模型供应商未注册，保留本机默认模型。','model-provider');continue}
-    try {const r=a.category==='instructions'?await stageProjectInstructions(roots.home,a):a.category==='schedules'?await applySchedule(ctx,adapter,a):await applyVirtual(ctx,a,{allowPlugins}); if(r.applied&&a.category==='schedules')pausedSchedules++; if(r.applied)applied++; else reject(row,r.warning,r.reasonCode); if(r.applied&&r.warning)notes.push(`${a.label}：${r.warning}`); restartRequired ||= !!r.restartRequired }
-   catch {reject(row,'目标 DSH 未能写入这项资产')}
+    try {const r=a.category==='instructions'?await stageProjectInstructions(roots.home,a):a.category==='schedules'?await applySchedule(ctx,adapter,a):await applyVirtual(ctx,a,{allowPlugins:allowPlugins||a.category==='plugins'&&row.status==='new'}); if(r.applied&&a.category==='schedules')pausedSchedules++; if(r.applied)applied++; else reject(row,r.warning,r.reasonCode); if(r.applied&&r.warning)notes.push(`${a.label}：${r.warning}`); restartRequired ||= !!r.restartRequired }
+   catch(e) {const detail=e&&typeof e==='object'?(e.code||e.message):String(e); reject(row,`目标 DSH 未能写入这项资产${detail?`：${String(detail).slice(0,200)}`:''}`)}
   }
+  if(onProgress) onProgress(appliedTotal, appliedTotal)
   const dependencies=await checkDependencies(ctx,bundle.items.filter(a=>a.category==='dependencies'))
    const models=bundle.items.filter(a=>a.category==='models').map(a=>({provider:a.value.provider,model:a.value.model,status:modelRoute(ctx,a.value.provider)}))
    return {applied,skipped,issues,pausedSchedules,dependencies,models,warnings:notes,restartRequired,...(written.some(x=>x.old!==null)?{rollbackId:recovery}:{})}

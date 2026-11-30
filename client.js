@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
 
     const NS = 'assetMigration';
     const PANEL_ID = 'asset-migration';
-    const CHUNK = 256 * 1024;
+    const CHUNK = 1024 * 1024; // 1 MiB chunks: fewer HTTP round trips on import
     const B64_STEP = 3 * 16384; // divisible by 3 so btoa() parts concatenate safely
 
     const zh = {
@@ -44,6 +44,7 @@ window.__ModuleLoader__.load({
       'import.pick': '选择备份文件（.dshpack）', 'import.selected': '已选择：{name}（{size}）',
       'import.max': '文件必须在 1 字节至 {max} 之间', 'import.upload': '上传并预检',
       'import.uploading': '正在上传…', 'import.progress': '上传进度 {n}%', 'import.cancel': '取消并放弃本次操作',
+      'import.phase.upload': '正在上传备份…', 'import.phase.unpack': '正在解包备份…', 'import.phase.preview': '正在预检导入方案…', 'import.phase.apply': '正在导入资产…', 'import.phase.idle': '正在处理…', 'import.phase.detail': '{label} {n}/{total}',
       'import.bulkLocal': '冲突项全部保留本地', 'import.bulkIncoming': '冲突项全部使用备份',
       'import.disabledReason': '尚不能确认导入：',
       'import.previewTitle': '预检结果', 'import.source': '备份来源：{profile} · {platform} · {created}',
@@ -55,7 +56,7 @@ window.__ModuleLoader__.load({
       'import.action': '处理方式', 'import.actionHelp': '只有同名资产才会出现在这里。选择「保留本机」或「使用备份」，未选择时默认保留本机。',
       'import.keepLocal': '保留本地', 'import.useIncoming': '使用备份', 'import.needChoices': '还有 {n} 项冲突未做选择',
       'import.trust': '我确认此备份来自可信设备', 'import.trustHint': '用于防止误导入陌生文件；这不会自动登录或恢复账号。',
-      'import.allowPlugins': '允许修改已安装插件', 'import.pluginsHint': '插件变更可能触发 npm 安装或版本变化；不勾选则跳过。',
+      'import.allowPlugins': '允许修改已安装插件', 'import.pluginsHint': '备份中未安装的插件会自动安装；已安装插件的版本或来源变更需勾选本项。',
       'import.apply': '确认导入', 'import.applying': '正在导入…', 'import.needTrust': '请先确认备份来源可信',
       'import.resultTitle': '导入完成', 'import.applied': '已应用 {n} 项', 'import.skipped': '跳过 {n} 项',
       'import.restart': '建议重启 DSH 后使用导入的资产。', 'import.rollback': '旧文件已备份，回滚编号：{id}',
@@ -125,6 +126,7 @@ window.__ModuleLoader__.load({
       'import.pick': 'Choose a backup file (.dshpack)', 'import.selected': 'Selected: {name} ({size})',
       'import.max': 'File must be between 1 byte and {max}', 'import.upload': 'Upload & inspect',
       'import.uploading': 'Uploading…', 'import.progress': 'Uploaded {n}%', 'import.cancel': 'Cancel and discard',
+      'import.phase.upload': 'Uploading backup…', 'import.phase.unpack': 'Unpacking backup…', 'import.phase.preview': 'Inspecting import plan…', 'import.phase.apply': 'Importing assets…', 'import.phase.idle': 'Working…', 'import.phase.detail': '{label} {n}/{total}',
       'import.bulkLocal': 'Keep local for all conflicts', 'import.bulkIncoming': 'Use backup for all conflicts',
       'import.disabledReason': 'Import cannot be confirmed yet: ',
       'import.previewTitle': 'Inspection result', 'import.source': 'Source: {profile} · {platform} · {created}',
@@ -136,7 +138,7 @@ window.__ModuleLoader__.load({
        'import.action': 'Action', 'import.actionHelp': 'Only items that already exist here appear below. Choose Keep local or Use backup; the local copy is kept by default.',
       'import.keepLocal': 'Keep local', 'import.useIncoming': 'Use backup', 'import.needChoices': '{n} conflicts still need a decision',
       'import.trust': 'I confirm this backup comes from a trusted device', 'import.trustHint': 'This guards against accidental imports; it does not sign in or restore accounts.',
-      'import.allowPlugins': 'Allow plugin changes', 'import.pluginsHint': 'Plugin changes may run npm installs or version changes; skipped when unchecked.',
+      'import.allowPlugins': 'Allow plugin changes', 'import.pluginsHint': 'Plugins missing from this device are installed automatically; tick this to allow version or source changes to already-installed plugins.',
       'import.apply': 'Confirm import', 'import.applying': 'Importing…', 'import.needTrust': 'Confirm the backup is trusted first',
       'import.resultTitle': 'Import finished', 'import.applied': '{n} applied', 'import.skipped': '{n} skipped',
       'import.restart': 'Restart DSH to use the imported assets.', 'import.rollback': 'Previous files saved, rollback id: {id}',
@@ -536,8 +538,23 @@ window.__ModuleLoader__.load({
       const [result, setResult] = useState(null);
       const [messages, setMessages] = useState([]);
       const [busy, setBusy] = useState(false);
+      const [progressInfo, setProgressInfo] = useState(null);
 
       const push = useCallback((kind, text) => setMessages(prev => [...prev, { kind, text }].slice(-40)), []);
+
+      // Poll the backend phase while an operation is in flight. The `progress`
+      // action bypasses the server queue, so this never triggers the old false
+      // "迁移操作正在执行" error.
+      useEffect(() => {
+        if (!busy) { setProgressInfo(null); return; }
+        let alive = true;
+        const poll = () => {
+          api.call('progress').then(v => { if (alive) setProgressInfo(v); }).catch(() => {});
+        };
+        poll();
+        const id = setInterval(poll, 400);
+        return () => { alive = false; clearInterval(id); };
+      }, [busy, api]);
 
       useEffect(() => {
         api.call('inventory').then(v => { if (Number.isSafeInteger(v.maxArchiveBytes)) setMaxBytes(v.maxArchiveBytes); }).catch(() => {});
@@ -626,8 +643,12 @@ window.__ModuleLoader__.load({
               busy ? t('import.uploading') : t('import.upload'))
           ),
           busy ? h('div', { className: 'dsh-am-progress', role: 'status', 'aria-live': 'polite' },
-            h('div', { className: 'dsh-am-meta' }, fill(t('import.progress'), { n: progress })),
-            h('div', { className: 'dsh-am-bar', 'aria-hidden': 'true' }, h('i', { style: { width: `${progress}%` } }))
+            h('div', { className: 'dsh-am-meta' }, progressInfo && progressInfo.phase && progressInfo.phase !== 'idle'
+              ? (progressInfo.total > 0
+                  ? fill(t('import.phase.detail'), { label: t('import.phase.' + progressInfo.phase), n: progressInfo.done, total: progressInfo.total })
+                  : t('import.phase.' + progressInfo.phase))
+              : fill(t('import.progress'), { n: progress })),
+            h('div', { className: 'dsh-am-bar', 'aria-hidden': 'true' }, h('i', { style: { width: `${progressInfo?.phase === 'unpack' || progressInfo?.phase === 'apply' ? (progressInfo.total ? Math.floor(progressInfo.done * 100 / progressInfo.total) : progress) : progress}%` } }))
           ) : null,
           Messages({ items: messages, onDismiss: i => setMessages(prev => prev.filter((_, j) => j !== i)) })
         ) : null,
