@@ -41,7 +41,7 @@ export function createHandler(engine) {
   }
   if (p.action === 'export') {
    if (jobs.size >= LIMIT) throw Error('请先完成或取消其他备份操作')
-   const x = await engine.exportArchive(p.categories, p.itemIds); const token = add({ type: 'export', data: x.data })
+   const x = await engine.exportArchive(p.categories, p.itemIds, { sanitize: p.sanitize === true }); const token = add({ type: 'export', data: x.data })
    return { token, size: x.data.length, sourceBytes: x.sourceBytes, filename: x.filename, warnings: x.warnings }
   }
   const j = jobs.get(p.token)
@@ -73,7 +73,7 @@ export function createHandler(engine) {
    if (p.previewId !== j.previewId) throw Error('预检已更新，请重新检查导入方案')
    if (p.trust !== true) throw Error('请确认备份来源可信')
    j.running = true
-   try { const r = await engine.apply(j.plannedBundle, j.rows, p.choices, p.allowPlugins, (done, total) => report('apply', done, total, '正在导入资产')); jobs.delete(p.token); report('idle', 0, 0, ''); return r } finally { j.running = false }
+   try { const r = await engine.apply(j.plannedBundle, j.rows, p.choices, p.allowPlugins, (done, total) => report('apply', done, total, '正在导入资产'), { includeDb: p.includeDb === true }); jobs.delete(p.token); report('idle', 0, 0, ''); return r } finally { j.running = false }
   }
   throw Error('备份操作顺序不正确')
  }

@@ -46,6 +46,9 @@ export const CATEGORY_KEYS = Object.freeze([
   'appearance',
   'deliverables',
   'other',
+  // Additive: an explicitly-selected, consistent snapshot of the biomemory
+  // SQLite database. Restored only when the user opts in on import.
+  'memory-db',
 ]);
 
 const EXPECTED_FIELDS = ['category', 'key', 'label', 'relative', 'root'];
@@ -60,6 +63,7 @@ const CATEGORY_ROOTS = Object.freeze({
   // 'other' is reserved: no raw config/profile files are exported here —
   // virtual adapters own plugins/settings/models. No scanner emits it.
   other: ['home'],
+  'memory-db': ['home'],
 });
 
 /** Strict, anchored relative-path allowlist, one regex per asset shape. */
@@ -72,11 +76,14 @@ const PATH_RULES = Object.freeze({
   wallpaper: /^chat-wallpaper\/[\p{L}\p{N}][^\/\\]{0,199}\.(?:jpe?g|png|webp|avif|gif|mp4|webm|mov)$/iu,
   whale: /^whale-(?:audio|bubble-imgs|roles)\/[\p{L}\p{N}][^\/\\]{0,199}\.(?:json|mp3|wav|ogg|m4a|png|jpe?g|webp|gif|svg|mp4|webm|mov)$/iu,
   otherHome: /^(?:storages\/(?:workspace|schedule)\.json|llm-deepseek\/files-v3\.json|agent-compare\/preferences\/[a-f0-9]{16,64}\.json)$/,
+  // Additive: VACUUM INTO snapshot of the memory database. Not walked by
+  // scanFiles; emitted only by scanMemoryDb() when explicitly selected.
+  memoryDb: /^biomemory\/biomemory\.db$/,
   // Staged deliverable: <session-id>/<12 hex hashed-prefix>-<basename>.<ext>
   deliverable: /^([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/([0-9a-f]{12})-([^\/\\]{1,200})$/u,
 });
 
-const KEY_RE = /^(sessions|attachments|skills|appearance|deliverables|other)-[0-9a-f]{20,64}$/;
+const KEY_RE = /^(sessions|attachments|skills|appearance|deliverables|other|memory-db)-[0-9a-f]{20,64}$/;
 const LABEL_RE = /^[\p{L}\p{N}][\p{L}\p{N} _.,()[\]@+'\-#&!~=;]{0,159}$/u;
 const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i;
 
@@ -149,6 +156,7 @@ function categoryFor(rootKey, relative) {
     if (PATH_RULES.attachment.test(relative)) return 'attachments';
     if (PATH_RULES.wallpaperConfig.test(relative) || PATH_RULES.wallpaper.test(relative) || PATH_RULES.whale.test(relative)) return 'appearance';
     if (PATH_RULES.otherHome.test(relative)) return 'other';
+    if (PATH_RULES.memoryDb.test(relative)) return 'memory-db';
     return null;
   }
   if (rootKey === 'agents') return PATH_RULES.skill.test(relative) ? 'skills' : null;

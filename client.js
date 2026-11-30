@@ -19,6 +19,7 @@ window.__ModuleLoader__.load({
       'export.busy': '正在读取资产…', 'export.empty': '请至少选择一项资产', 'export.done': '已开始下载：{name}（{size}）',
       'export.saved': '这些文件原本共 {from}，备份压缩后 {to}（约 {percent}%）。会话会被重打包但内容不变，导入照样可用。',
       'export.inUse': '当前使用', 'export.original': '原始大小',
+      'export.sanitize': '脱敏后导出（清洗备份副本中的路径和密钥，源文件不变）',
       'export.appearanceNote': '外观素材里的照片、视频几乎无法压缩。「全选」只包含当前正在用的那张壁纸；其余图片只是候选，需要时可单独勾选。',
       'export.selected': '已选 {n} 项 · 原始 {size}', 'export.expand': '展开条目', 'export.collapse': '收起条目',
       'export.search': '搜索类别或条目', 'export.results': '{n} 类 · {m} 项可用', 'export.resultsEmpty': '没有匹配的类别或条目', 'export.sticky': '已固定在底部，滚动时也能导出', 'export.selectCategory': '选择或取消分类：{name}', 'export.scroll': '资产分类列表，可滚动查看全部 13 类',
@@ -57,6 +58,7 @@ window.__ModuleLoader__.load({
       'import.keepLocal': '保留本地', 'import.useIncoming': '使用备份', 'import.needChoices': '还有 {n} 项冲突未做选择',
       'import.trust': '我确认此备份来自可信设备', 'import.trustHint': '用于防止误导入陌生文件；这不会自动登录或恢复账号。',
       'import.allowPlugins': '允许修改已安装插件', 'import.pluginsHint': '备份中未安装的插件会自动安装；已安装插件的版本或来源变更需勾选本项。',
+      'import.includeDb': '连记忆数据库一起恢复', 'import.includeDbHint': '默认不覆盖本机记忆数据库；仅当确认要完全替换本机记忆时勾选。',
       'import.apply': '确认导入', 'import.applying': '正在导入…', 'import.needTrust': '请先确认备份来源可信',
       'import.resultTitle': '导入完成', 'import.applied': '已应用 {n} 项', 'import.skipped': '跳过 {n} 项',
       'import.restart': '建议重启 DSH 后使用导入的资产。', 'import.rollback': '旧文件已备份，回滚编号：{id}',
@@ -101,6 +103,7 @@ window.__ModuleLoader__.load({
       'export.busy': 'Reading assets…', 'export.empty': 'Select at least one asset', 'export.done': 'Download started: {name} ({size})',
       'export.saved': 'Those files were {from}; the backup is {to} (about {percent}%). Sessions are repacked but their content is unchanged, so import still works.',
       'export.inUse': 'In use', 'export.original': 'original size',
+      'export.sanitize': 'Sanitise backup (clean paths and secrets in the backup copy; source files are untouched)',
       'export.appearanceNote': 'Photos and videos under Appearance barely compress. "Select all" includes only the wallpaper currently in use; the rest are candidates you can tick individually.',
       'export.selected': '{n} selected · original {size}', 'export.expand': 'Expand', 'export.collapse': 'Collapse',
       'export.search': 'Search categories or items', 'export.results': '{n} categories · {m} items available', 'export.resultsEmpty': 'No matching categories or items', 'export.sticky': 'Pinned to the bottom; export stays reachable while scrolling', 'export.selectCategory': 'Select or clear category: {name}', 'export.scroll': 'Asset categories, scroll to see all 13',
@@ -139,6 +142,7 @@ window.__ModuleLoader__.load({
       'import.keepLocal': 'Keep local', 'import.useIncoming': 'Use backup', 'import.needChoices': '{n} conflicts still need a decision',
       'import.trust': 'I confirm this backup comes from a trusted device', 'import.trustHint': 'This guards against accidental imports; it does not sign in or restore accounts.',
       'import.allowPlugins': 'Allow plugin changes', 'import.pluginsHint': 'Plugins missing from this device are installed automatically; tick this to allow version or source changes to already-installed plugins.',
+      'import.includeDb': 'Restore the memory database too', 'import.includeDbHint': 'The local memory database is never overwritten by default; tick only if you intend to fully replace it.',
       'import.apply': 'Confirm import', 'import.applying': 'Importing…', 'import.needTrust': 'Confirm the backup is trusted first',
       'import.resultTitle': 'Import finished', 'import.applied': '{n} applied', 'import.skipped': '{n} skipped',
       'import.restart': 'Restart DSH to use the imported assets.', 'import.rollback': 'Previous files saved, rollback id: {id}',
@@ -371,6 +375,7 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false);
       const [messages, setMessages] = useState([]);
       const [query, setQuery] = useState('');
+      const [sanitize, setSanitize] = useState(false);
 
       const push = useCallback((kind, text) => setMessages(prev => [...prev, { kind, text }].slice(-40)), []);
 
@@ -437,7 +442,7 @@ window.__ModuleLoader__.load({
         setBusy(true);
         let token = null;
         try {
-          const r = await api.call('export', { categories: [], itemIds: [...selected] });
+          const r = await api.call('export', { categories: [], itemIds: [...selected], sanitize });
           token = r.token;
           for (const w of r.warnings || []) push('warn', fill(t('export.warn'), {}) + w);
           const chunks = [];
@@ -502,6 +507,7 @@ window.__ModuleLoader__.load({
               onToggleItem: toggleItem,
             })
           ))) : null,
+          inv ? h(Checkbox, { checked: sanitize, onChange: e => setSanitize(e.target.checked), label: t('export.sanitize') }) : null,
           inv && (inv.warnings || []).length ? h('details', { className: 'dsh-am-note' },
             h('summary', null, t('export.warn') + ` ${inv.warnings.length}`),
             inv.warnings.map((w, i) => h('div', { key: i }, '· ' + w))
@@ -535,6 +541,7 @@ window.__ModuleLoader__.load({
       const [mappingDirty, setMappingDirty] = useState(false);
       const [trust, setTrust] = useState(false);
       const [allowPlugins, setAllowPlugins] = useState(false);
+      const [includeDb, setIncludeDb] = useState(false);
       const [result, setResult] = useState(null);
       const [messages, setMessages] = useState([]);
       const [busy, setBusy] = useState(false);
@@ -569,7 +576,7 @@ window.__ModuleLoader__.load({
         if (token) { try { await api.call('discard', { token }); } catch (_) { /* already gone */ } }
         tokenRef.current = null;
         setFile(null); setPhase('pick'); setProgress(0); setPreview(null); setChoices({});
-        setMapping({}); setMappingDirty(false); setTrust(false); setAllowPlugins(false); setResult(null); setMessages([]);
+        setMapping({}); setMappingDirty(false); setTrust(false); setAllowPlugins(false); setIncludeDb(false); setResult(null); setMessages([]);
       };
 
       const startUpload = async () => {
@@ -617,7 +624,7 @@ window.__ModuleLoader__.load({
         if (!trust) { push('error', t('import.needTrust')); return; }
         setBusy(true);
         try {
-          const r = await api.call('apply', { token: tokenRef.current, previewId:preview.previewId, choices, allowPlugins, trust });
+          const r = await api.call('apply', { token: tokenRef.current, previewId:preview.previewId, choices, allowPlugins, trust, includeDb });
           setResult(r); setPhase('done'); tokenRef.current = null;
         } catch (e) { push('error', e && e.message ? e.message : t('generic.error')); }
         finally { setBusy(false); }
@@ -702,7 +709,8 @@ window.__ModuleLoader__.load({
            )) : null,
            ready ? h('div',{style:{marginTop:'12px'}},
              h(Checkbox,{checked:trust,onChange:e=>setTrust(e.target.checked),label:t('import.trust'),hint:t('import.trustHint')}),
-             preview.hasPluginChanges?h(Checkbox,{checked:allowPlugins,onChange:e=>setAllowPlugins(e.target.checked),label:t('import.allowPlugins'),hint:t('import.pluginsHint')}):null
+             preview.hasPluginChanges?h(Checkbox,{checked:allowPlugins,onChange:e=>setAllowPlugins(e.target.checked),label:t('import.allowPlugins'),hint:t('import.pluginsHint')}):null,
+              preview.memoryDb?.length ? h(Checkbox,{checked:includeDb,onChange:e=>setIncludeDb(e.target.checked),label:t('import.includeDb'),hint:t('import.includeDbHint')}):null
            ) : null
         ) : null,
 

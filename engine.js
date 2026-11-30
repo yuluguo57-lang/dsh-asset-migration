@@ -14,6 +14,8 @@ import { scanDependencies, validateDependency, checkDependencies, modelRoute } f
 import { scanProjectInstructions, validateProjectInstructions, stageProjectInstructions } from './project-instructions.js'
 import { scanMemory, validateMemory, reconnectGuidance } from './memory.js'
 import { listSourceWorkspaces, validateMapping, transformSessionItems, relocateSessionHeader } from './workspace.js'
+import { sanitizeBuffer, isTextBuffer, backfillText, retainedPlaceholderCounts } from './privacy.js'
+import { scanMemoryDb, snapshotSqlite, defaultMemoryDbPath, withSnapshots, drainSnapshotWarnings } from './memory-db.js'
 
 export const MAX_ARCHIVE = 128 * 1024 * 1024
 // The v2 container stores session logs as decoded JSONL (see ./sessionlog.js),
@@ -37,6 +39,7 @@ export const categories = [
  ['appearance','背景与外观素材','聊天背景和受支持的自定义媒体'],
  ['schedules','自动化任务','迁移未结束的任务定义；恢复后一律暂停，不迁移执行记录'],
  ['memory','长期记忆','仅备份重连线索，不复制记忆库，也不修改目标配置'],
+ ['memory-db','记忆数据库（可选）','SQLite 一致快照；默认不恢复，勾选后才会写入目标 DSH'],
 ]
 const warnings = ['备份未加密；对话、Skill、指导文件和其他文件可能含私人内容或你曾手动录入的密钥。请仅在可信设备之间传输。','不会打包独立凭据、登录态、缓存或运行时。Hindsight 需单独连接同一服务。','导入会话前请停止生成中的对话；完成后建议重启 DSH。不同工作区路径下，会话和文件引用可能需要手工对齐。']
 const has = (o,k) => Object.hasOwn(o,k)
@@ -133,16 +136,17 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
   return {items:[...result.values()],notes:[...new Set(notes)]}
  }
  const sourcePath = a => a.sourceRoot ? safePath(a.sourceRoot,a.sourceRelative) : safePath(roots[a.root],a.relative)
- async function catalog(includeDeliverables=true,includeMemory=true,includeSchedules=true,includeWorkspaces=true,includeDependencies=true,includeInstructions=true) {
+ async function catalog(includeDeliverables=true,includeMemory=true,includeSchedules=true,includeWorkspaces=true,includeDependencies=true,includeInstructions=true,includeMemoryDb=true) {
   const files=await scanFiles(roots,ctx)
   const virtual=await scanVirtual(ctx,roots)
   const found=includeDeliverables?await findDeliverables():{items:[],notes:[]}
   const memory=includeMemory ? await scanMemory(roots,{configPath:memoryConfigPath}) : {items:[],notes:[]};
+   const memdb=includeMemoryDb ? await scanMemoryDb(roots) : {items:[],notes:[]};
   const tasks=includeSchedules?await scanSchedules(ctx):{items:[],notes:[]}
    const workspaceAssets=includeWorkspaces||includeInstructions?scanWorkspaceAssets(ctx):[]
    const instructions=includeInstructions?await scanProjectInstructions(workspaceAssets.map(a=>a.value.cwd)):{items:[],notes:[]}
-   const items=[], notes=[...found.notes,...memory.notes,...tasks.notes,...instructions.notes]; const seen=new Set()
-  for(const a of [...files.map(x=>({...x,kind:'file'})),...found.items,...memory.items,...tasks.items,...(includeWorkspaces?workspaceAssets:[]),...(includeDependencies?await scanDependencies(ctx):[]),...instructions.items.map(x=>({...x,kind:'virtual'})),...virtual.map(x=>({...x,kind:'virtual'}))]) {
+   const items=[], notes=[...found.notes,...memory.notes,...memdb.notes,...tasks.notes,...instructions.notes]; const seen=new Set()
+  for(const a of [...files.map(x=>({...x,kind:'file'})),...found.items,...memory.items,...memdb.items,...tasks.items,...(includeWorkspaces?workspaceAssets:[]),...(includeDependencies?await scanDependencies(ctx):[]),...instructions.items.map(x=>({...x,kind:'virtual'})),...virtual.map(x=>({...x,kind:'virtual'}))]) {
    try { fileEntry(a); if(seen.has(keyOf(a)))throw Error('资产标识重复'); seen.add(keyOf(a));
     if(a.kind==='file') { const st=await absent(await sourcePath(a)); if(!st || st.size>MAX_FILE)throw Error('文件不可用或超过单件 64 MiB 限制'); a.bytes=st.size }
     else a.bytes=Buffer.byteLength(stable(a.value));
@@ -165,20 +169,36 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
   const {items,notes}=await catalog()
   return {categories:categories.map(([id,label,description])=>{ const selected=items.filter(a=>a.category===id); return {id,label,description,count:selected.length,bytes:selected.reduce((sum,a)=>sum+a.bytes,0),unavailable:!selected.length,items:selected.map(a=>({id:idOf(a),label:a.label,bytes:a.bytes,inUse:a.inUse===true}))} }),warnings:[...warnings,...notes.slice(0,30)],maxArchiveBytes:MAX_ARCHIVE}
  }
- async function exportArchive(ids,itemIds) {
+ async function exportArchive(ids,itemIds,opts={}) {
+  return withSnapshots(() => exportArchiveInner(ids,itemIds,opts))
+ }
+ async function exportArchiveInner(ids,itemIds,opts) {
   if(!Array.isArray(ids)||ids.some(x=>!categories.some(([id])=>id===x)) || (itemIds!==undefined&&!Array.isArray(itemIds)))throw Error('无效的导出选择')
   const picked = a => ids.includes(a.category)||itemIds?.includes(idOf(a));
-  const {items,notes}=await catalog(picked({category:'deliverables',key:''}) || itemIds?.some(x=>typeof x==='string'&&x.startsWith('deliverables:')), picked({category:'memory',key:'memory:hindsight-reconnect'}), ids.includes('schedules') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('schedules:')), ids.includes('workspaces') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('workspaces:')), ids.includes('dependencies') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('dependencies:')), ids.includes('instructions') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('instructions:'))); const selected=items.filter(picked)
+  const {items,notes}=await catalog(picked({category:'deliverables',key:''}) || itemIds?.some(x=>typeof x==='string'&&x.startsWith('deliverables:')), picked({category:'memory',key:'memory:hindsight-reconnect'}), ids.includes('schedules') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('schedules:')), ids.includes('workspaces') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('workspaces:')), ids.includes('dependencies') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('dependencies:')), ids.includes('instructions') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('instructions:')), ids.includes('memory-db') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('memory-db:'))); const selected=items.filter(picked)
   if(!selected.length)throw Error('请至少选择一项可迁移资产')
   if(selected.length>MAX_ENTRIES||selected.reduce((sum,a)=>sum+a.bytes,0)>MAX_ARCHIVE)throw Error('本次选择太大，请分批导出')
   const entries=[]; const parts=[]; let total=0, payloadBytes=0
   for(const a of selected) {
    const row=clean(a)
    if(a.kind==='file') {
-    let bytes; try { bytes=await regular(await sourcePath(a)) } catch(e) { notes.push(`文件发生变化或不可读：${a.label}（${e.code??e.message}）`); continue }
+    let bytes
+    if(a.snapshot==='sqlite') {
+     const snap=await snapshotSqlite(defaultMemoryDbPath(roots.home))
+     if(!snap){notes.push('记忆数据库一致快照失败：'+a.label);continue}
+     try { bytes=await regular(snap.path) } catch(e) { notes.push('记忆数据库快照不可读：'+a.label+'（'+(e.code??e.message)+'）'); continue }
+    } else {
+     try { bytes=await regular(await sourcePath(a)) } catch(e) { notes.push(`文件发生变化或不可读：${a.label}（${e.code??e.message}）`); continue }
+    }
     if(!bytes){notes.push(`文件消失：${a.label}`);continue}
     total+=bytes.length
     let stored=bytes; row.digest=hash(bytes)
+     // Additive opt-in: sanitise the IN-PACK copy only; the source is untouched.
+     if(opts.sanitize===true && a.category!=='memory-db' && isTextBuffer(bytes)) {
+      const sr=sanitizeBuffer(bytes, a.root+'/'+a.relative)
+      for(const w of sr.warnings) if(notes.length<30) notes.push(w)
+      if(sr.redactions>0){stored=sr.bytes;row.digest=hash(stored);row.sanitized=true;row.redactions=sr.redactions}
+     }
     if(a.category==='sessions'&&SESSION_ARCHIVE.test(a.relative)) {
      // Session logs are stored as their decoded JSONL and re-framed on import:
      // the frames are an append-only artefact, and collapsing them before the
@@ -198,6 +218,7 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
    entries.push(row)
   }
   if(payloadBytes>MAX_PAYLOAD)throw Error('本次选择的解包体积超过上限，请分批导出')
+  for(const w of drainSnapshotWarnings()) if(notes.length<30) notes.push('记忆数据库快照失败：'+w.error)
   if(!entries.length)throw Error(notes.at(-1)??'所选资产已不可用，请刷新盘点')
   const created=source()
   const data=await encodeContainer({format:'dsh-asset-migration',version:2,source:created,entries,notices:notes.slice(0,30)},parts)
@@ -227,7 +248,7 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
   // this commits several GiB at once and the Electron host is killed with
   // kOomExceptionCode (3758096392). Process entries one at a time so at most a
   // single compression window is live. Verification and digests are unchanged.
-  const items=[]; let unpacked=0; const totalEntries=manifest.entries.length
+  const items=[]; const sanitizeNotes=[]; let unpacked=0; const totalEntries=manifest.entries.length
   for(const a of manifest.entries) {
    if(onProgress && (unpacked % 4 === 0 || unpacked === totalEntries)) onProgress(unpacked, totalEntries)
    unpacked++
@@ -248,6 +269,23 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
     } else {
      if(stored.length>MAX_FILE||hash(stored)!==a.digest)throw Error('备份文件校验失败')
      row.bytes=stored; row.digest=a.digest; bytes+=stored.length
+       // Additive: backfill only the two auto-restorable placeholders on the target.
+       if(a.sanitized===true) {
+        const ext=path.extname(a.relative).toLowerCase()
+        const json=['.json','.jsonl','.ndjson'].includes(ext)
+        const orig=stored.toString('utf8')
+        const bf=backfillText(orig, undefined, undefined, {json})
+        // Never let backfill break a structured file: validate before writing.
+        let safe=true
+        if(bf.backfilled>0 && json) {
+         try {
+          if(ext==='.json') JSON.parse(bf.text)
+          else for(const line of bf.text.split(/\r?\n/)) if(line.trim()) JSON.parse(line)
+         } catch(e) { safe=false; if(sanitizeNotes.length<20) sanitizeNotes.push('回填后结构校验失败，保留占位符：'+a.relative) }
+        }
+        if(bf.backfilled>0 && safe){row.bytes=Buffer.from(bf.text,'utf8');row.digest=hash(row.bytes)}
+        for(const [ph,n] of retainedPlaceholderCounts(row.bytes.toString('utf8'))) if(sanitizeNotes.length<20) sanitizeNotes.push(n+' 处占位符无法自动回填（'+ph+'）')
+       }
     }
    } else { row.digest=hash(stable(a.value)); bytes+=Buffer.byteLength(stable(a.value)) }
    if(bytes>MAX_PAYLOAD)throw Error('解包后的资产超过上限')
@@ -255,7 +293,8 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
   }
   if(onProgress) onProgress(totalEntries, totalEntries)
   const src=Object.fromEntries(['createdAt','platform','profile','dshVersion'].map(k=>[k,typeof manifest.source[k]==='string'?manifest.source[k].slice(0,100):'']))
-  return {source:src,items,notices:Array.isArray(manifest.notices)?manifest.notices.slice(0,30).filter(x=>typeof x==='string').map(x=>x.slice(0,300)):[]}
+  const baseNotices=Array.isArray(manifest.notices)?manifest.notices.slice(0,30).filter(x=>typeof x==='string').map(x=>x.slice(0,300)):[]
+  return {source:src,items,notices:[...baseNotices,...sanitizeNotes].slice(0,30)}
  }
  async function unpackLegacy(data) {
   const doc=JSON.parse(await decompress(data,{maxOutputLength:MAX_PAYLOAD}))
@@ -369,9 +408,9 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
    const dependencies=await checkDependencies(ctx,bundle.items.filter(a=>a.category==='dependencies'))
    const models=bundle.items.filter(a=>a.category==='models').map(a=>({provider:a.value.provider,model:a.value.model,status:modelRoute(ctx,a.value.provider)}))
    const instructions=bundle.items.filter(a=>a.category==='instructions').map(a=>({id:idOf(a),filename:a.value.filename,source:a.value.sourceCwd}))
-   return {rows,bundle,public:{source:bundle.source,hasPluginChanges:rows.some(r=>r.a.category==='plugins'&&r.status==='conflict'),workspaces,dependencies,models,instructions,blocked,registrations:rows.filter(r=>r.a.category==='workspaces').map(r=>({id:r.id,title:r.a.value.title,target:r.workspaceTarget,status:r.status,reason:r.reason})),schedules,relocated,failed,mapping:Object.fromEntries(mappings),counts,guidance:rows.filter(r=>r.a.category==='memory').flatMap(r=>reconnectGuidance(r.a)),conflicts:rows.filter(r=>r.status==='conflict').map(r=>({id:r.id,category:r.a.category,label:r.a.label,local:r.a.kind==='virtual'?summarize(r.localValue):`${r.localBytes} B · ${r.localDigest.slice(0,12)}`,incoming:r.a.kind==='virtual'?summarize(r.a.value):`${r.a.bytes.length} B · ${r.a.digest.slice(0,12)}`})),warnings:[...warnings,...(bundle.source.dshVersion&&dshVersion&&bundle.source.dshVersion!==dshVersion?[`源 DSH ${bundle.source.dshVersion}，目标 DSH ${dshVersion}；请优先在相同版本恢复，插件仍由目标 DSH 检查兼容性。`]:[]),...(bundle.notices??[]),...notices,...rows.filter(r=>r.status==='blocked').slice(0,20).map(r=>`目标不可安全写入：${r.a.label}`)]}}
+   return {rows,bundle,public:{source:bundle.source,memoryDb:rows.filter(r=>r.a.category==='memory-db').map(r=>({id:r.id,label:r.a.label,status:r.status})),hasPluginChanges:rows.some(r=>r.a.category==='plugins'&&r.status==='conflict'),workspaces,dependencies,models,instructions,blocked,registrations:rows.filter(r=>r.a.category==='workspaces').map(r=>({id:r.id,title:r.a.value.title,target:r.workspaceTarget,status:r.status,reason:r.reason})),schedules,relocated,failed,mapping:Object.fromEntries(mappings),counts,guidance:rows.filter(r=>r.a.category==='memory').flatMap(r=>reconnectGuidance(r.a)),conflicts:rows.filter(r=>r.status==='conflict').map(r=>({id:r.id,category:r.a.category,label:r.a.label,local:r.a.kind==='virtual'?summarize(r.localValue):`${r.localBytes} B · ${r.localDigest.slice(0,12)}`,incoming:r.a.kind==='virtual'?summarize(r.a.value):`${r.a.bytes.length} B · ${r.a.digest.slice(0,12)}`})),warnings:[...warnings,...(bundle.source.dshVersion&&dshVersion&&bundle.source.dshVersion!==dshVersion?[`源 DSH ${bundle.source.dshVersion}，目标 DSH ${dshVersion}；请优先在相同版本恢复，插件仍由目标 DSH 检查兼容性。`]:[]),...(bundle.notices??[]),...notices,...rows.filter(r=>r.status==='blocked').slice(0,20).map(r=>`目标不可安全写入：${r.a.label}`)]}}
  }
- async function apply(bundle,previous,choices,allowPlugins,onProgress) {
+ async function apply(bundle,previous,choices,allowPlugins,onProgress,opts={}) {
   if(!pkg(choices)||typeof allowPlugins!=='boolean')throw Error('请先确认导入选项')
   const {rows:now,adapter}=await plan(bundle); if(now.some((r,i)=>r.localDigest!==previous[i]?.localDigest||r.status!==previous[i]?.status||r.workspaceTarget!==previous[i]?.workspaceTarget))throw Error('目标状态已变化，请重新预检')
   for(const r of now) if(r.status==='conflict'&&has(choices,r.id)&&!['local','incoming'].includes(choices[r.id]))throw Error('无效的冲突选项')
@@ -380,7 +419,9 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
   const tick=()=>{ appliedDone++; if(onProgress && (appliedDone % 2 === 0 || appliedDone === appliedTotal)) onProgress(appliedDone, appliedTotal) }
   try {
    for(const r of work.filter(x=>x.a.kind==='file')) {
-    const a=r.a; const p=await safePath(roots[a.root],a.relative,true); const old=await regular(p)
+    const a=r.a
+     if(a.category==='memory-db' && opts.includeDb!==true){reject(r,'记忆数据库默认不恢复；勾选「连记忆数据库一起恢复」才会写入','db-not-included');continue}
+     const p=await safePath(roots[a.root],a.relative,true); const old=await regular(p)
     if((old===null?null:hash(old))!==r.localDigest)throw Error('目标在预检后发生变化，请重新预检')
     if(old!==null){const ticket=await safePath(roots.home,`${recovery}/${a.root}/${a.relative}`,true);await fs.writeFile(ticket,old,{flag:'wx',mode:0o600})}
     await replace(p,a.bytes,r.localDigest); written.push({p,old,digest:a.digest}); applied++; restartRequired=true; tick()
