@@ -16,6 +16,7 @@ import { scanMemory, validateMemory, reconnectGuidance } from './memory.js'
 import { listSourceWorkspaces, validateMapping, transformSessionItems, relocateSessionHeader } from './workspace.js'
 import { sanitizeBuffer, isTextBuffer, backfillText, retainedPlaceholderCounts } from './privacy.js'
 import { scanMemoryDb, snapshotSqlite, defaultMemoryDbPath, withSnapshots, drainSnapshotWarnings } from './memory-db.js'
+import { SnapshotStore, defaultBackupRoot, MAX_ITEM } from './backup.js'
 
 export const MAX_ARCHIVE = 128 * 1024 * 1024
 // The v2 container stores session logs as decoded JSONL (see ./sessionlog.js),
@@ -109,7 +110,7 @@ async function replace(p,bytes,expected) {
  } finally { await fs.rm(temp,{force:true}).catch(()=>{}) }
 }
 
-export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSchema}={}) {
+export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSchema,backupRoot,backupEnabled=true}={}) {
  async function findDeliverables() {
   const service=ctx.get?.('sessionQuery') ?? ctx.sessionQuery
   if(!service) return {items:[],notes:['当前 DSH 未提供会话查询接口；无法自动识别工作区产出。']}
@@ -172,13 +173,12 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
  async function exportArchive(ids,itemIds,opts={}) {
   return withSnapshots(() => exportArchiveInner(ids,itemIds,opts))
  }
- async function exportArchiveInner(ids,itemIds,opts) {
-  if(!Array.isArray(ids)||ids.some(x=>!categories.some(([id])=>id===x)) || (itemIds!==undefined&&!Array.isArray(itemIds)))throw Error('无效的导出选择')
-  const picked = a => ids.includes(a.category)||itemIds?.includes(idOf(a));
-  const {items,notes}=await catalog(picked({category:'deliverables',key:''}) || itemIds?.some(x=>typeof x==='string'&&x.startsWith('deliverables:')), picked({category:'memory',key:'memory:hindsight-reconnect'}), ids.includes('schedules') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('schedules:')), ids.includes('workspaces') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('workspaces:')), ids.includes('dependencies') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('dependencies:')), ids.includes('instructions') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('instructions:')), ids.includes('memory-db') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('memory-db:'))); const selected=items.filter(picked)
-  if(!selected.length)throw Error('请至少选择一项可迁移资产')
-  if(selected.length>MAX_ENTRIES||selected.reduce((sum,a)=>sum+a.bytes,0)>MAX_ARCHIVE)throw Error('本次选择太大，请分批导出')
-  const entries=[]; const parts=[]; let total=0, payloadBytes=0
+ // Shared by the export packer and the local snapshot writer: both need the
+ // same "read each selected asset, sanitise the copy, re-frame sessions" work,
+ // and neither may differ from the other or a snapshot would restore to
+ // something the export path cannot read.
+ async function collectParts(selected, opts={}) {
+  const rows=[], notes=[]; let total=0, payloadBytes=0
   for(const a of selected) {
    const row=clean(a)
    if(a.kind==='file') {
@@ -212,15 +212,32 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
       row.payloadDigest=repacked.digest; row.digest=hash(repacked.stored); row.encoding='session-jsonl'
      } else notes.push(`会话按原始字节备份：${a.label}（${repacked.reason}）`)
     }
-    payloadBytes+=stored.length; parts.push({entry:row,bytes:stored})
-   } else { total+=a.bytes; payloadBytes+=a.bytes }
+    payloadBytes+=stored.length; rows.push({entry:row,bytes:stored,a})
+   } else { total+=a.bytes; payloadBytes+=a.bytes; rows.push({entry:row,a}) }
    if(total>MAX_ARCHIVE)throw Error('本次选择太大，请分批导出')
-   entries.push(row)
   }
+  return {rows, notes, total, payloadBytes}
+ }
+ // Selection is shared by export and snapshot: both accept whole categories or
+ // individual ids, and both must resolve to the same asset set or a snapshot
+ // would capture a different picture than the pack the same click would produce.
+ async function selectAssets(ids, itemIds, hint) {
+  if(!Array.isArray(ids)||ids.some(x=>!categories.some(([id])=>id===x)) || (itemIds!==undefined&&!Array.isArray(itemIds)))throw Error('无效的'+hint+'选择')
+  const picked = a => ids.includes(a.category)||itemIds?.includes(idOf(a));
+  const selected=(await catalog(picked({category:'deliverables',key:''}) || itemIds?.some(x=>typeof x==='string'&&x.startsWith('deliverables:')), picked({category:'memory',key:'memory:hindsight-reconnect'}), ids.includes('schedules') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('schedules:')), ids.includes('workspaces') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('workspaces:')), ids.includes('dependencies') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('dependencies:')), ids.includes('instructions') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('instructions:')), ids.includes('memory-db') || itemIds?.some(x=>typeof x==='string'&&x.startsWith('memory-db:')))).items.filter(picked)
+  if(!selected.length)throw Error('请至少选择一项'+(hint==='导出'?'可迁移资产':'要备份的资产'))
+  return selected
+ }
+ async function exportArchiveInner(ids,itemIds,opts) {
+  const selected=await selectAssets(ids,itemIds,'导出')
+  if(selected.length>MAX_ENTRIES||selected.reduce((sum,a)=>sum+a.bytes,0)>MAX_ARCHIVE)throw Error('本次选择太大，请分批导出')
+  const {rows,notes,total,payloadBytes}=await collectParts(selected,opts)
   if(payloadBytes>MAX_PAYLOAD)throw Error('本次选择的解包体积超过上限，请分批导出')
   for(const w of drainSnapshotWarnings()) if(notes.length<30) notes.push('记忆数据库快照失败：'+w.error)
-  if(!entries.length)throw Error(notes.at(-1)??'所选资产已不可用，请刷新盘点')
+  if(!rows.length)throw Error(notes.at(-1)??'所选资产已不可用，请刷新盘点')
   const created=source()
+  const entries=rows.map(x=>x.entry)
+  const parts=rows.filter(x=>x.bytes).map(({entry,bytes})=>({entry,bytes}))
   const data=await encodeContainer({format:'dsh-asset-migration',version:2,source:created,entries,notices:notes.slice(0,30)},parts)
   if(data.length>MAX_ARCHIVE)throw Error('压缩包超过 128 MiB，请分批导出')
   return {data,filename:`DSH-${created.createdAt.slice(0,10)}.dshpack`,warnings:[...warnings,...notes.slice(0,30)],sourceBytes:total}
@@ -410,6 +427,67 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
    const instructions=bundle.items.filter(a=>a.category==='instructions').map(a=>({id:idOf(a),filename:a.value.filename,source:a.value.sourceCwd}))
    return {rows,bundle,public:{source:bundle.source,memoryDb:rows.filter(r=>r.a.category==='memory-db').map(r=>({id:r.id,label:r.a.label,status:r.status})),hasPluginChanges:rows.some(r=>r.a.category==='plugins'&&r.status==='conflict'),workspaces,dependencies,models,instructions,blocked,registrations:rows.filter(r=>r.a.category==='workspaces').map(r=>({id:r.id,title:r.a.value.title,target:r.workspaceTarget,status:r.status,reason:r.reason})),schedules,relocated,failed,mapping:Object.fromEntries(mappings),counts,guidance:rows.filter(r=>r.a.category==='memory').flatMap(r=>reconnectGuidance(r.a)),conflicts:rows.filter(r=>r.status==='conflict').map(r=>({id:r.id,category:r.a.category,label:r.a.label,local:r.a.kind==='virtual'?summarize(r.localValue):`${r.localBytes} B · ${r.localDigest.slice(0,12)}`,incoming:r.a.kind==='virtual'?summarize(r.a.value):`${r.a.bytes.length} B · ${r.a.digest.slice(0,12)}`})),warnings:[...warnings,...(bundle.source.dshVersion&&dshVersion&&bundle.source.dshVersion!==dshVersion?[`源 DSH ${bundle.source.dshVersion}，目标 DSH ${dshVersion}；请优先在相同版本恢复，插件仍由目标 DSH 检查兼容性。`]:[]),...(bundle.notices??[]),...notices,...rows.filter(r=>r.status==='blocked').slice(0,20).map(r=>`目标不可安全写入：${r.a.label}`)]}}
  }
+ /**
+  * Undo safety net: capture what is about to be overwritten.
+  *
+  * Every backup tool surveyed (restic, Time Machine, OneDrive, Google Drive)
+  * asks the user to take their own backup before a restore, or simply
+  * overwrites in place. That leaves the sharpest edge of the whole feature
+  * unprotected: the moment a user is most likely to regret a click is the
+  * moment nobody is watching. Because this plugin owns the write path, it can
+  * capture the replaced state itself and hand back the snapshot id, which
+  * turns "recoverable mistake" into one extra click.
+  *
+  * Failure here must never block the operation being protected: a full disk or
+  * a disabled backup feature degrades to the previous behaviour with a warning.
+  */
+ async function captureBefore(work, includeDb, notes, opts={}) {
+  if(!backupEnabled) return null
+  if(opts.safetySnapshot===false) return null
+  const items=[]
+  for(const r of work) {
+   const a=r.a
+   // Only rows whose local content will actually be replaced are interesting.
+   if(!r.localDigest||a.category==='memory-db'&&includeDb!==true) continue
+   if(a.kind==='file') {
+    let bytes
+    // The live memory DB has a WAL, so a plain byte copy could capture a torn
+    // state. Reuse the export path's VACUUM INTO snapshot so the undo point is
+    // something a later restore can actually open.
+    if(a.category==='memory-db') {
+     const snap=await snapshotSqlite(defaultMemoryDbPath(roots.home))
+     if(!snap) continue
+     try { bytes=await regular(snap.path) } catch { continue }
+     items.push({id:idOf(a),category:a.category,kind:'file',label:a.label,root:a.root,relative:a.relative,bytes})
+     continue
+    }
+    // Read the local file, not the incoming one: the point is to keep what is
+    // on disk right now. sourcePath() also covers assets whose live location is
+    // named by sourceRoot/sourceRelative instead of root/relative. A row that
+    // changed since the preflight is skipped, and apply() rejects it a moment
+    // later anyway.
+    try { bytes=await regular(await sourcePath(a)) } catch { continue }
+    if(!bytes||hash(bytes)!==r.localDigest) continue
+    items.push({id:idOf(a),category:a.category,kind:'file',label:a.label,root:a.root,relative:a.relative,bytes})
+   } else if(r.localValue!==undefined) {
+    items.push({id:idOf(a),category:a.category,kind:'virtual',label:a.label,value:r.localValue})
+   }
+  }
+  if(!items.length) return null
+  try {
+   const made=await withSnapshots(async () => {
+    const s=snapshots(); await s.open()
+    // Unpinned on purpose: a safety snapshot is retention-eligible like any
+    // other, so an undo point cannot quietly accumulate forever.
+    return s.createSnapshot({ label:typeof opts.safetyLabel==='string'?opts.safetyLabel:'恢复前自动安全快照', source:SNAPSHOT_SOURCE(), items })
+   })
+   return {id:made.id, items:made.items, bytes:made.bytes}
+  } catch(e) {
+   notes.push('恢复前自动安全快照未能创建：'+(e?.message||e))
+   return null
+  }
+ }
+
  async function apply(bundle,previous,choices,allowPlugins,onProgress,opts={}) {
   if(!pkg(choices)||typeof allowPlugins!=='boolean')throw Error('请先确认导入选项')
   const {rows:now,adapter}=await plan(bundle); if(now.some((r,i)=>r.localDigest!==previous[i]?.localDigest||r.status!==previous[i]?.status||r.workspaceTarget!==previous[i]?.workspaceTarget))throw Error('目标状态已变化，请重新预检')
@@ -417,6 +495,10 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
   const work=now.filter(r=>r.status==='new'||r.status==='conflict'&&has(choices,r.id)&&choices[r.id]==='incoming'); let skipped=now.length-work.length, applied=0, restartRequired=false, pausedSchedules=0; const notes=[], issues=now.filter(r=>r.status==='blocked').map(r=>issue(r)); const reject=(r,why,code)=>{skipped++;issues.push(issue(r,why,code))}
   const written=[]; const recovery=`migration-recovery/${randomUUID()}`; let appliedDone=0; const appliedTotal=work.length
   const tick=()=>{ appliedDone++; if(onProgress && (appliedDone % 2 === 0 || appliedDone === appliedTotal)) onProgress(appliedDone, appliedTotal) }
+  // Capture before writing, so the undo point reflects the state the user
+  // actually decided to replace. Runs inside the same serialized queue as the
+  // write it protects, so no other snapshot can interleave.
+  const safety=await captureBefore(work, opts.includeDb, notes, opts)
   try {
    for(const r of work.filter(x=>x.a.kind==='file')) {
     const a=r.a
@@ -448,7 +530,139 @@ export function makeEngine(ctx,roots,{dshVersion='',memoryConfigPath,scheduleSch
   if(onProgress) onProgress(appliedTotal, appliedTotal)
   const dependencies=await checkDependencies(ctx,bundle.items.filter(a=>a.category==='dependencies'))
    const models=bundle.items.filter(a=>a.category==='models').map(a=>({provider:a.value.provider,model:a.value.model,status:modelRoute(ctx,a.value.provider)}))
-   return {applied,skipped,issues,pausedSchedules,dependencies,models,warnings:notes,restartRequired,...(written.some(x=>x.old!==null)?{rollbackId:recovery}:{})}
+   return {applied,skipped,issues,pausedSchedules,dependencies,models,warnings:notes,restartRequired,...(written.some(x=>x.old!==null)?{rollbackId:recovery}:{}),...(safety?{safetySnapshot:safety}:{})}
  }
- return {inventory,exportArchive,unpack,preview,apply}
+
+ // -------------------------------------------------------------------------
+ // Local snapshots
+ // -------------------------------------------------------------------------
+ // The export path moves assets between machines; this section keeps a local
+ // chain of point-in-time copies that a restore can walk backwards through.
+ // It deliberately reuses collectParts(), unpack()'s bundle shape, preview()
+ // and apply(), so a restore goes through exactly the same preflight, conflict
+ // and rollback machinery as an imported `.dshpack` — one code path, one set
+ // of guarantees.
+ let store = null
+ function snapshots() {
+  if(!backupEnabled) throw Error('本设备已关闭本地快照功能')
+  if(!store) store = new SnapshotStore(backupRoot ?? defaultBackupRoot(roots.home), { now: ctx.now })
+  return store
+ }
+ const SNAPSHOT_SOURCE = () => ({...source(), profile: path.basename(roots.profile)})
+
+ async function snapshotList() {
+  const s = snapshots(); await s.open()
+  const info = await s.describe()
+  // The picker reuses the export inventory verbatim, so the same asset names,
+  // byte counts and "in use" flags drive both flows.
+  const inv = await inventory()
+  return {
+   ...info,
+   categories: inv.categories,
+   enabled: true,
+   warnings: [...warnings, ...(inv.warnings ?? [])],
+   policy: { last: 7, daily: 7, weekly: 5, monthly: 12 },
+   maxItemBytes: MAX_ITEM,
+   inspect: { chunker: info.chunker, encrypted: false, remote: false },
+  }
+ }
+
+ /**
+  * Write one snapshot of the selected assets.
+  *
+  * Selection works exactly like export: whole categories or individual ids.
+  * Nothing is written when the selection resolves to nothing, so an empty
+  * category set cannot create an empty history entry.
+  */
+ async function snapshotCreate({ categories: ids = [], itemIds, label = '', sanitize = false } = {}) {
+  const selected = await selectAssets(ids, itemIds, '快照')
+  const {rows,notes,total,payloadBytes} = await collectParts(selected, { sanitize })
+  if(payloadBytes > MAX_PAYLOAD) throw Error('本次快照的解包体积超过上限，请分次备份')
+  if(!rows.length) throw Error(notes.at(-1) ?? '所选资产已不可用，请刷新盘点')
+  const result = await withSnapshots(async () => {
+   const s = snapshots(); await s.open()
+   return s.createSnapshot({
+    label,
+    source: SNAPSHOT_SOURCE(),
+    items: rows.map(({entry,bytes}) => ({...entry, ...(bytes ? { bytes } : {})})),
+   })
+  })
+  for(const w of drainSnapshotWarnings()) if(notes.length<30) notes.push('记忆数据库快照失败：'+w.error)
+  return {
+   ...result,
+   sourceBytes: total,
+   ratio: result.bytes ? result.written / result.bytes : 0,
+   warnings: [...warnings, ...notes.slice(0,30)],
+  }
+ }
+
+ /** Turn one stored snapshot into the same bundle shape `unpack()` returns. */
+ async function snapshotBundle(id) {
+  const bundle = await snapshots().materialize(id)
+  for(const item of bundle.items) {
+   if(item.encoding !== 'session-jsonl') continue
+   // Snapshots keep session logs as decoded JSONL (that is what dedups across
+   // appends); the on-disk format is an append-only container, so re-frame it
+   // exactly as the import path does.
+   const frame = await encodeSession(item.bytes)
+   item.bytes = frame
+   item.digest = hash(frame)
+  }
+  return bundle
+ }
+
+ /** Read-only preflight of a restore, before anything is written. */
+ async function snapshotPreview(id, mapping) {
+  const bundle = await snapshotBundle(id)
+  const p = await preview(bundle, mapping)
+  return {...p, snapshot: bundle.snapshot}
+ }
+
+ /** Restore a snapshot through the ordinary preview/apply pipeline. */
+ async function snapshotRestore(id, mapping, choices, allowPlugins, onProgress, opts) {
+  const bundle = await snapshotBundle(id)
+  const p = await preview(bundle, mapping)
+  if(!p.rows.some(r=>r.status==='new' || (r.status==='conflict' && has(choices??{}, r.id) && choices[r.id]==='incoming'))) {
+   throw Error('这个快照没有可写入本机的内容')
+  }
+  const r = await apply(p.bundle, p.rows, choices, allowPlugins === true, onProgress, opts)
+  return {...r, snapshot: bundle.snapshot}
+ }
+
+ /**
+  * Structure is cheap and catches a half-written or mismatched index; only the
+  * data pass can catch silent corruption, so it is opt-in rather than forced —
+  * a full read costs about as much as writing the snapshot did.
+  */
+ async function snapshotVerify(id,{deep=false}={}) {
+  const s = snapshots(); await s.open()
+  const result = await s.verify(id, deep?{readData:true,samplePercent:100}:{readData:false})
+  return {...result, id, deep: deep===true}
+ }
+
+ async function snapshotPrune(policy, dryRun) {
+  const s = snapshots(); await s.open()
+  return s.prune({ ...(policy??{}), dryRun: dryRun !== false })
+ }
+
+ /**
+  * Rename or pin one snapshot. Pinning is a retention decision, so it is
+  * deliberately separate from the label: a note is just a note.
+  */
+ async function snapshotUpdate(id, { label, pinned } = {}) {
+  if(label!==undefined && typeof label!=='string') throw Error('快照备注必须是文本')
+  if(pinned!==undefined && typeof pinned!=='boolean') throw Error('固定标记必须是布尔值')
+  const s = snapshots(); await s.open()
+  return s.update(id, { label, pinned })
+ }
+
+ async function snapshotDelete(id) { return snapshots().remove(id) }
+
+ async function snapshotCollect() {
+  const s = snapshots(); await s.open()
+  return s.collect({ dryRun: false })
+ }
+
+ return {inventory,exportArchive,unpack,preview,apply,
+  snapshotList,snapshotCreate,snapshotPreview,snapshotRestore,snapshotVerify,snapshotPrune,snapshotUpdate,snapshotDelete,snapshotCollect}
 }

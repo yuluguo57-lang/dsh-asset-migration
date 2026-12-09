@@ -45,7 +45,7 @@ window.__ModuleLoader__.load({
       'import.pick': '选择备份文件（.dshpack）', 'import.selected': '已选择：{name}（{size}）',
       'import.max': '文件必须在 1 字节至 {max} 之间', 'import.upload': '上传并预检',
       'import.uploading': '正在上传…', 'import.progress': '上传进度 {n}%', 'import.cancel': '取消并放弃本次操作',
-      'import.phase.upload': '正在上传备份…', 'import.phase.unpack': '正在解包备份…', 'import.phase.preview': '正在预检导入方案…', 'import.phase.apply': '正在导入资产…', 'import.phase.idle': '正在处理…', 'import.phase.detail': '{label} {n}/{total}',
+      'import.phase.upload': '正在上传备份…', 'import.phase.unpack': '正在解包备份…', 'import.phase.preview': '正在预检导入方案…', 'import.phase.apply': '正在导入资产…', 'import.phase.snapshot': '正在写入本地快照…', 'import.phase.idle': '正在处理…', 'import.phase.detail': '{label} {n}/{total}',
       'import.bulkLocal': '冲突项全部保留本地', 'import.bulkIncoming': '冲突项全部使用备份',
       'import.disabledReason': '尚不能确认导入：',
       'import.previewTitle': '预检结果', 'import.source': '备份来源：{profile} · {platform} · {created}',
@@ -93,6 +93,45 @@ window.__ModuleLoader__.load({
       "import.relocated": "已重定位 {n} 项；保留原目录 {f} 项。",
       "import.keepDefault": "未选择的冲突默认保留本机。",
       "import.memory": "Hindsight 记忆重连指引",
+
+      'tab.snapshots': '本地快照',
+      'snap.tabCreate': '新建快照', 'snap.tabList': '历史与清理',
+      'snap.help': '在你自己的电脑上留下可回退的历史，不走网络。每次只写变化过的数据，所以第二份快照通常只占几 KB。',
+      'snap.loading': '正在读取快照…', 'snap.loadError': '读取快照失败：',
+      'snap.rootLabel': '存放位置', 'snap.rootHint': '刻意放在 DSH 数据目录之外：重装或重置 DSH 也不会连备份一起删掉。',
+      'snap.total': '{n} 份快照 · 去重后占用 {size}', 'snap.none': '还没有任何快照。',
+      'snap.noneHint': '先选一类资产，点下面的按钮留下第一份快照。之后系统每次只追加变化的部分。',
+      'snap.create': '为所选资产创建快照', 'snap.creating': '正在写入快照…', 'snap.createEmpty': '请至少选择一类资产',
+      'snap.label': '备注（可选）', 'snap.labelHint': '写了备注的快照永远不会被自动清理，适合当作「动手前的还原点」。',
+      'snap.created': '已创建快照 {id}：{items} 项，原始 {from}，实际写入 {to}（{percent}%）。',
+      'snap.createdNoop': '已创建快照 {id}：内容与上一份完全相同，没有写入任何新数据。',
+      'snap.perSnapshot': '这份快照独占 {unique}，其余 {shared} 与别的快照共用。',
+      'snap.restore': '恢复到此快照', 'snap.restoring': '正在恢复…',
+      'snap.verify': '校验', 'snap.verifying': '校验中…',
+      'snap.verifyDeepBtn': '深度校验',
+      'snap.verifyOk': '校验通过：{n} 个文件从磁盘读回复核，内容与快照记录一致。',
+      'snap.verifyOkQuick': '结构校验通过：{n} 个条目自洽。要连磁盘内容一起复核，请用「深度校验」。',
+      'snap.verifyBad': '校验发现问题：{n} 处。最近的问题：{first}',
+      'snap.prune': '按策略清理', 'snap.pruneDry': '先看会删掉什么',
+      'snap.prunePolicy': '保留：最近 {last} 份 · 每天 {daily} 天 · 每周 {weekly} 周 · 每月 {monthly} 月',
+      'snap.pruneHint': '分桶互斥：一天里最新的那份同时算作「每天」和「每周」的保留点，所以 7 天 + 5 周不会真的留下 12 份。',
+      'snap.prunePlan': '会删除 {n} 份，释放约 {size}。',
+      'snap.pruneNone': '当前策略下没有需要删除的快照。',
+      'snap.pruneMoved': '已移入回收站 {n} 份，释放 {size}。7 天内可从这里找回。',
+      'snap.pruneTrash': '回收站：{path}',
+      'snap.pruneConfirm': '确认删除这 {n} 份快照？',
+      'snap.delete': '删除', 'snap.deleteConfirm': '删除快照 {id}？它会先移入回收站。', 'snap.deleted': '已移入回收站：{id}',
+      'snap.rename': '备注', 'snap.renameHint': '给这次快照留一句说明；备注不会阻止它被保留策略清理。', 'snap.renamed': '已更新备注：{id}',
+      'snap.pin': '固定', 'snap.unpin': '取消固定', 'snap.pinnedTag': '已固定', 'snap.pinHint': '固定的快照不会被自动清理，除非连固定的一起清理。',
+      'snap.pinDone': '已固定：{id}', 'snap.unpinDone': '已取消固定：{id}', 'snap.renameEmpty': '备注不能为空',
+      'snap.safetyMade': '恢复前已自动留底：{n} 项', 'snap.safetyHint': '这份「恢复前自动安全快照」保存的就是刚才被覆盖的内容，可以在列表里直接恢复回去。',
+      'snap.collect': '回收无引用数据', 'snap.collecting': '回收中…', 'snap.collected': '已回收 {n} 个无引用分块，释放 {size}。',
+      'snap.backup': '快照是本地副本，不是异地备份。磁盘损坏时它也一起没了。',
+      'snap.source': '来自 {platform} · DSH {version}',
+      'snap.items': '{n} 项', 'snap.written': '写入 {size}', 'snap.unique': '独占 {size}',
+      'snap.verifyDeep': '这项校验会真正读盘并重新计算哈希，能发现磁盘悄悄损坏（bit rot），大约需要和写入一样久。',
+      'snap.noRestore': '这个快照没有可恢复的内容，本机已是该状态。',
+      'snap.pickHint': '选择要纳入快照的类别。全选也可以：没变化的文件不会占用新空间。',
     };
     const en = {
       panel: 'Asset migration', title: 'Asset migration', subtitle: 'Export portable assets here, or import a backup on a new device. Backups are not encrypted — transfer only between trusted devices.',
@@ -129,7 +168,7 @@ window.__ModuleLoader__.load({
       'import.pick': 'Choose a backup file (.dshpack)', 'import.selected': 'Selected: {name} ({size})',
       'import.max': 'File must be between 1 byte and {max}', 'import.upload': 'Upload & inspect',
       'import.uploading': 'Uploading…', 'import.progress': 'Uploaded {n}%', 'import.cancel': 'Cancel and discard',
-      'import.phase.upload': 'Uploading backup…', 'import.phase.unpack': 'Unpacking backup…', 'import.phase.preview': 'Inspecting import plan…', 'import.phase.apply': 'Importing assets…', 'import.phase.idle': 'Working…', 'import.phase.detail': '{label} {n}/{total}',
+      'import.phase.upload': 'Uploading backup…', 'import.phase.unpack': 'Unpacking backup…', 'import.phase.preview': 'Inspecting import plan…', 'import.phase.apply': 'Importing assets…', 'import.phase.snapshot': 'Writing local snapshot…', 'import.phase.idle': 'Working…', 'import.phase.detail': '{label} {n}/{total}',
       'import.bulkLocal': 'Keep local for all conflicts', 'import.bulkIncoming': 'Use backup for all conflicts',
       'import.disabledReason': 'Import cannot be confirmed yet: ',
       'import.previewTitle': 'Inspection result', 'import.source': 'Source: {profile} · {platform} · {created}',
@@ -177,6 +216,45 @@ window.__ModuleLoader__.load({
       "import.relocated": "{n} relocated; {f} kept at original locations.",
       "import.keepDefault": "Unchanged choices keep the local version.",
       "import.memory": "Reconnect Hindsight memory",
+
+      'tab.snapshots': 'Snapshots',
+      'snap.tabCreate': 'New snapshot', 'snap.tabList': 'History & cleanup',
+      'snap.help': 'Keep a local history you can roll back to, without leaving this machine. Only changed data is written, so the second snapshot is usually a few KB.',
+      'snap.loading': 'Reading snapshots…', 'snap.loadError': 'Could not read snapshots: ',
+      'snap.rootLabel': 'Stored at', 'snap.rootHint': 'Deliberately outside the DSH data directory, so reinstalling or resetting DSH cannot take the backups with it.',
+      'snap.total': '{n} snapshots · {size} after deduplication', 'snap.none': 'No snapshots yet.',
+      'snap.noneHint': 'Choose at least one category and create the first snapshot below. Later snapshots append only what changed.',
+      'snap.create': 'Snapshot the selected assets', 'snap.creating': 'Writing snapshot…', 'snap.createEmpty': 'Select at least one category',
+      'snap.label': 'Note (optional)', 'snap.labelHint': 'A snapshot with a note is never pruned automatically — use it as a "restore point before I try something".',
+      'snap.created': 'Snapshot {id} created: {items}, {from} of source data, {to} written ({percent}%).',
+      'snap.createdNoop': 'Snapshot {id} created: identical to the previous one, so nothing new was written.',
+      'snap.perSnapshot': 'This snapshot owns {unique}; the other {shared} is shared with other snapshots.',
+      'snap.restore': 'Restore this snapshot', 'snap.restoring': 'Restoring…',
+      'snap.verify': 'Verify', 'snap.verifying': 'Verifying…',
+      'snap.verifyDeepBtn': 'Deep verify',
+      'snap.verifyOk': 'Verified: {n} files read back from disk match the recorded content.',
+      'snap.verifyOkQuick': 'Structure check passed: {n} entries are self-consistent. Use "Deep verify" to re-check the bytes on disk too.',
+      'snap.verifyBad': '{n} problems found. First: {first}',
+      'snap.prune': 'Prune by policy', 'snap.pruneDry': 'Preview what would be removed',
+      'snap.prunePolicy': 'Keep: last {last} · {daily} daily · {weekly} weekly · {monthly} monthly',
+      'snap.pruneHint': 'Buckets are exclusive: the newest snapshot of a day is also the daily and the weekly keep, so 7 daily + 5 weekly does not leave 12.',
+      'snap.prunePlan': 'Would remove {n} snapshots, freeing about {size}.',
+      'snap.pruneNone': 'Nothing to remove under the current policy.',
+      'snap.pruneMoved': 'Moved {n} snapshots to the recycle bin, freeing {size}. Recoverable for 7 days.',
+      'snap.pruneTrash': 'Recycle bin: {path}',
+      'snap.pruneConfirm': 'Delete these {n} snapshots?',
+      'snap.delete': 'Delete', 'snap.deleteConfirm': 'Delete snapshot {id}? It moves to the recycle bin first.', 'snap.deleted': 'Moved to recycle bin: {id}',
+      'snap.rename': 'Note', 'snap.renameHint': 'Leave a note for this snapshot; a note does not protect it from retention.', 'snap.renamed': 'Note updated: {id}',
+      'snap.pin': 'Pin', 'snap.unpin': 'Unpin', 'snap.pinnedTag': 'Pinned', 'snap.pinHint': 'A pinned snapshot is never removed by automatic retention.',
+      'snap.pinDone': 'Pinned: {id}', 'snap.unpinDone': 'Unpinned: {id}', 'snap.renameEmpty': 'A note cannot be empty',
+      'snap.safetyMade': 'Kept a copy before restoring: {n} items', 'snap.safetyHint': 'That automatic pre-restore snapshot holds exactly what was just overwritten, so you can restore it back from the list.',
+      'snap.collect': 'Reclaim unreferenced data', 'snap.collecting': 'Reclaiming…', 'snap.collected': 'Reclaimed {n} unreferenced chunks, freeing {size}.',
+      'snap.backup': 'Snapshots are a local copy, not off-site backup. If the disk dies, they die with it.',
+      'snap.source': 'From {platform} · DSH {version}',
+      'snap.items': '{n} items', 'snap.written': '{size} written', 'snap.unique': '{size} unique',
+      'snap.verifyDeep': 'This reads every chunk back from disk and recomputes its hash, which catches silent corruption (bit rot). It takes roughly as long as writing did.',
+      'snap.noRestore': 'This snapshot has nothing to restore — the machine already matches it.',
+      'snap.pickHint': 'Pick the categories to include. Selecting everything is fine: files that did not change cost no new space.',
     };
 
     const ApiContext = createContext(null);
@@ -306,6 +384,10 @@ window.__ModuleLoader__.load({
 .dsh-am-action-col .dsh-am-choice{margin-right:0}
 .dsh-am-search{display:block;width:100%;margin:10px 0 4px;padding:7px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-size:13px}
 .dsh-am-sticky{position:sticky;bottom:0;z-index:2;background:var(--dsw-alias-bg-layer-1);border-top:1px solid var(--dsw-alias-border-l1);margin-top:12px;padding:10px 0 2px;box-shadow:0 -4px 12px rgba(0,0,0,.06)}
+.dsh-am-snap-list{display:flex;flex-direction:column;gap:8px;margin-top:10px;max-height:46vh;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.dsh-am-snap{border:1px solid var(--dsw-alias-border-l1);border-radius:9px;padding:9px 12px;background:var(--dsw-alias-bg-layer-2)}
+.dsh-am-snap-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dsh-am-snap-note{font-size:12px;color:var(--dsw-alias-label-secondary);margin-top:2px;overflow-wrap:anywhere}
 `;
 
     function Messages({ items, onDismiss }) {
@@ -738,6 +820,378 @@ window.__ModuleLoader__.load({
        );
     }
 
+    function SnapshotPanel({ api }) {
+      const t = api.t;
+      const [info, setInfo] = useState(null);
+      const [loadError, setLoadError] = useState('');
+      const [selected, setSelected] = useState(() => new Set());
+      const [expanded, setExpanded] = useState(() => new Set());
+      const [label, setLabel] = useState('');
+      const [query, setQuery] = useState('');
+      const [busy, setBusy] = useState(false);
+      const [section, setSection] = useState('create');
+      const [messages, setMessages] = useState([]);
+      // Restore is staged: preview first, write only after an explicit click.
+      const [restore, setRestore] = useState(null);
+      const [choices, setChoices] = useState({});
+      const [verify, setVerify] = useState(null);
+      const [plan, setPlan] = useState(null);
+      const [progressInfo, setProgressInfo] = useState(null);
+
+      const push = useCallback((kind, text) => setMessages(prev => [...prev, { kind, text }].slice(-40)), []);
+
+      const load = useCallback(async () => {
+        setLoadError('');
+        try { setInfo(await api.call('snapshots')); }
+        catch (e) { setLoadError(e && e.message ? e.message : String(e)); }
+      }, [api]);
+      useEffect(() => { load(); }, [load]);
+
+      useEffect(() => {
+        if (!busy) { setProgressInfo(null); return; }
+        let alive = true;
+        const poll = () => api.call('progress').then(v => { if (alive) setProgressInfo(v); }).catch(() => {});
+        poll();
+        const id = setInterval(poll, 400);
+        return () => { alive = false; clearInterval(id); };
+      }, [busy, api]);
+
+      const inventory = info ? { categories: info.categories || [] } : null;
+      const selectedBytes = useMemo(() => {
+        let sum = 0;
+        for (const c of (info && info.categories) || []) for (const item of c.items || []) if (selected.has(item.id)) sum += item.bytes || 0;
+        return sum;
+      }, [info, selected]);
+      const allIds = useMemo(() => {
+        const out = [];
+        for (const c of (inventory && inventory.categories) || []) if (!c.unavailable) for (const item of c.items || []) {
+          if (c.id === 'appearance' && item.inUse !== true) continue;
+          out.push(item.id);
+        }
+        return out;
+      }, [inventory]);
+
+      const toggleCat = cat => setSelected(prev => {
+        const next = new Set(prev);
+        const ids = (cat.items || []).map(i => i.id);
+        const all = ids.length && ids.every(id => next.has(id));
+        for (const id of ids) { if (all) next.delete(id); else next.add(id); }
+        return next;
+      });
+      const toggleItem = id => setSelected(prev => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        return next;
+      });
+      const toggleExpand = id => setExpanded(prev => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        return next;
+      });
+
+      const filtered = useMemo(() => {
+        const q = query.trim().toLocaleLowerCase();
+        const cats = (info && info.categories) || [];
+        if (!q) return cats;
+        return cats.map(cat => {
+          const name = `${cat.id} ${cat.label || ''} ${cat.description || ''}`;
+          if (name.toLocaleLowerCase().includes(q)) return cat;
+          const items = (cat.items || []).filter(item => `${item.id} ${item.label || ''}`.toLocaleLowerCase().includes(q));
+          return items.length ? { ...cat, items } : null;
+        }).filter(Boolean);
+      }, [info, query]);
+
+      const doCreate = async () => {
+        if (!selected.size) { push('error', t('snap.createEmpty')); return; }
+        setBusy(true);
+        try {
+          const r = await api.call('snapshotCreate', { categories: [], itemIds: [...selected], label: label.trim(), sanitize: false });
+          const percent = r.bytes ? Math.round((r.written / r.bytes) * 100) : 0;
+          push('ok', r.written
+            ? fill(t('snap.created'), { id: r.id, items: fill(t('snap.items'), { n: r.items }), from: fmtBytes(r.sourceBytes), to: fmtBytes(r.written), percent })
+            : fill(t('snap.createdNoop'), { id: r.id }));
+          for (const w of r.warnings || []) push('warn', w);
+          setLabel('');
+          await load();
+        } catch (e) { push('error', e && e.message ? e.message : t('generic.error')); }
+        finally { setBusy(false); }
+      };
+
+      const openRestore = async id => {
+        setBusy(true); setMessages([]); setChoices({});
+        try {
+          const pv = await api.call('snapshotPreview', { id });
+          setRestore({ id, preview: pv });
+          setVerify(null);
+        } catch (e) {
+          push('error', e && e.message ? e.message : t('generic.error'));
+        } finally { setBusy(false); }
+      };
+
+      const doRestore = async () => {
+        if (!restore || busy) return;
+        setBusy(true);
+        try {
+          const r = await api.call('snapshotRestore', { id: restore.id, choices, confirm: true, allowPlugins: false });
+          setRestore({ ...restore, result: r });
+          push('ok', fill(t('import.applied'), { n: r.applied }) + ' · ' + fill(t('import.skipped'), { n: r.skipped }));
+          for (const w of r.warnings || []) push('warn', w);
+          await load();
+        } catch (e) { push('error', e && e.message ? e.message : t('generic.error')); }
+        finally { setBusy(false); }
+      };
+
+      const doVerify = async (id, deep) => {
+        setBusy(true);
+        try {
+          const v = await api.call('snapshotVerify', { id, deep: deep === true });
+          setVerify({ id, ...v });
+          const okKey = v.deep ? 'snap.verifyOk' : 'snap.verifyOkQuick';
+          push(v.ok ? 'ok' : 'error', v.ok
+            ? fill(t(okKey), { n: v.deep ? (v.checked ?? 0) : (v.total ?? 0) })
+            : fill(t('snap.verifyBad'), { n: v.problems.length, first: v.problems[0] ? `${v.problems[0].label || ''} ${v.problems[0].reason}` : '—' }));
+        } catch (e) { push('error', e && e.message ? e.message : t('generic.error')); }
+        finally { setBusy(false); }
+      };
+
+      const doPrune = async () => {
+        setBusy(true);
+        try {
+          const r = await api.call('snapshotPrune', { dryRun: true });
+          setPlan(r);
+          push(r.dropped ? 'info' : 'info', r.dropped
+            ? fill(t('snap.prunePlan'), { n: r.dropped, size: fmtBytes(r.freedBytes) })
+            : t('snap.pruneNone'));
+        } catch (e) { push('error', e && e.message ? e.message : t('generic.error')); }
+        finally { setBusy(false); }
+      };
+
+      // The prune that actually moves anything is a second, explicit click.
+      const doPruneApply = async () => {
+        if (!plan || !plan.dropped) return;
+        setBusy(true);
+        try {
+          const r = await api.call('snapshotPrune', { dryRun: false });
+          push('ok', fill(t('snap.pruneMoved'), { n: r.dropped, size: fmtBytes(r.freedBytes || 0) }));
+          setPlan(null);
+          await load();
+        } catch (e) { push('error', e && e.message ? e.message : t('generic.error')); }
+        finally { setBusy(false); }
+      };
+
+      const doCollect = async () => {
+        setBusy(true);
+        try {
+          const r = await api.call('snapshotCollect');
+          push('ok', fill(t('snap.collected'), { n: r.removed, size: fmtBytes(r.reclaimed) }));
+          await load();
+        } catch (e) { push('error', e && e.message ? e.message : t('generic.error')); }
+        finally { setBusy(false); }
+      };
+
+      const doRename = async (id, current) => {
+        const next = window.prompt(t('snap.renameHint'), current || '');
+        if (next === null) return;
+        if (!next.trim()) { push('error', t('snap.renameEmpty')); return; }
+        setBusy(true);
+        try {
+          await api.call('snapshotUpdate', { id, label: next.trim() });
+          push('ok', fill(t('snap.renamed'), { id }));
+          await load();
+        } catch (e) { push('error', e && e.message ? e.message : t('generic.error')); }
+        finally { setBusy(false); }
+      };
+
+      const doPin = async (id, next) => {
+        setBusy(true);
+        try {
+          await api.call('snapshotUpdate', { id, pinned: next });
+          push('ok', fill(t(next ? 'snap.pinDone' : 'snap.unpinDone'), { id }));
+          await load();
+        } catch (e) { push('error', e && e.message ? e.message : t('generic.error')); }
+        finally { setBusy(false); }
+      };
+
+      const doDelete = async id => {
+        if (!window.confirm(fill(t('snap.deleteConfirm'), { id }))) return;
+        setBusy(true);
+        try {
+          await api.call('snapshotDelete', { id });
+          push('ok', fill(t('snap.deleted'), { id }));
+          if (restore && restore.id === id) setRestore(null);
+          await load();
+        } catch (e) { push('error', e && e.message ? e.message : t('generic.error')); }
+        finally { setBusy(false); }
+      };
+
+      const when = iso => {
+        if (!iso) return '—';
+        const d = new Date(iso);
+        if (!Number.isFinite(d.getTime())) return String(iso);
+        const pad = n => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      };
+
+      const rows = (info && info.snapshots) || [];
+
+      // `snapshotPreview` returns the raw engine result ({rows, bundle, public,
+      // snapshot}), unlike the import action which flattens `public` into its
+      // response. Reading `.public` here is what keeps the two shapes honest.
+      const preview = restore && restore.preview ? restore.preview.public : null;
+      const conflicts = (preview && preview.conflicts) || [];
+      const ready = preview ? (preview.counts.new || 0) + conflicts.filter(c => choices[c.id] === 'incoming').length : 0;
+      const restoredRow = restore ? rows.find(r => r.id === restore.id) : null;
+
+      return h('div', null,
+        h('div', { className: 'dsh-am-card' },
+          h('h2', null, t('tab.snapshots')),
+          h('p', null, t('snap.help')),
+          !info && !loadError ? h('div', { className: 'dsh-am-note' }, t('snap.loading')) : null,
+          loadError ? h('div', { className: 'dsh-am-note' }, t('snap.loadError'), loadError,
+            h('button', { type: 'button', className: 'dsh-am-btn dsh-am-btn-quiet', onClick: load }, t('export.retry'))) : null,
+
+          info ? h('div', { className: 'dsh-am-note' },
+            h('b', null, t('snap.rootLabel') + '：'), info.root,
+            h('div', { className: 'dsh-am-meta' }, t('snap.rootHint'))) : null,
+          info ? h('div', { className: 'dsh-am-meta', role: 'status' },
+            fill(t('snap.total'), { n: rows.length, size: fmtBytes(info.storeBytes) })) : null,
+          // Honest limit: local disk is not off-site backup. Stated, not buried.
+          info ? h('div', { className: 'dsh-am-note' }, t('snap.backup')) : null,
+
+          h('div', { className: 'dsh-am-tabs', role: 'tablist', style: { marginTop: '12px' } },
+            h('button', { type: 'button', role: 'tab', 'aria-selected': section === 'create', className: 'dsh-am-tab', 'data-active': section === 'create', onClick: () => setSection('create') }, t('snap.tabCreate')),
+            h('button', { type: 'button', role: 'tab', 'aria-selected': section === 'list', className: 'dsh-am-tab', 'data-active': section === 'list', onClick: () => setSection('list') }, t('snap.tabList') + ` (${rows.length})`)
+          ),
+
+          section === 'create' && info ? h('div', null,
+            h('p', { className: 'dsh-am-meta' }, t('snap.pickHint')),
+            info.categories && info.categories.length ? h('div', { className: 'dsh-am-row' },
+              h('button', { type: 'button', className: 'dsh-am-btn dsh-am-btn-quiet', disabled: busy, onClick: () => setSelected(new Set(allIds)) }, t('export.all')),
+              h('button', { type: 'button', className: 'dsh-am-btn dsh-am-btn-quiet', disabled: busy, onClick: () => setSelected(new Set()) }, t('export.none')),
+              h('span', { className: 'dsh-am-grow' }),
+              h('span', { className: 'dsh-am-meta' }, fill(t('export.selected'), { n: selected.size, size: fmtBytes(selectedBytes) }))
+            ) : null,
+            info.categories && info.categories.length ? h('input', { className: 'dsh-am-search', type: 'search', value: query, placeholder: t('export.search'), 'aria-label': t('export.search'), onChange: e => setQuery(e.target.value) }) : null,
+            info.categories && info.categories.length ? h('div', null,
+              h('div', { className: 'dsh-am-note' }, h('b', null, t('snap.label')), h('div', { className: 'dsh-am-meta' }, t('snap.labelHint')),
+                h('input', { className: 'dsh-am-search', type: 'text', value: label, disabled: busy, 'aria-label': t('snap.label'), placeholder: t('snap.label'), onChange: e => setLabel(e.target.value) })) ) : null,
+            info.categories && info.categories.length ? h('div', { className: 'dsh-am-scroll', tabIndex: 0, role: 'region', 'aria-label': t('export.scroll') },
+              h('div', { className: 'dsh-am-grid' }, filtered.map(cat => h(CategoryCard, {
+                key: cat.id, cat, selected, expanded, t,
+                onToggleCat: () => toggleCat(cat),
+                onToggleExpand: () => toggleExpand(cat.id),
+                onToggleItem: toggleItem,
+              })))
+            ) : h('div', { className: 'dsh-am-note' }, t('export.loadError')),
+            h('div', { className: 'dsh-am-sticky' },
+              h('button', { type: 'button', className: 'dsh-am-btn dsh-am-btn-primary', disabled: busy || !selected.size, onClick: doCreate },
+                busy ? t('snap.creating') : t('snap.create')))
+          ) : null,
+
+          section === 'list' ? h('div', null,
+            !rows.length ? h('div', { className: 'dsh-am-note' }, h('b', null, t('snap.none')), h('div', { className: 'dsh-am-meta' }, t('snap.noneHint'))) : null,
+
+            !restore && rows.length ? h('div', { className: 'dsh-am-row' },
+              h('button', { type: 'button', className: 'dsh-am-btn dsh-am-btn-quiet', disabled: busy, onClick: doPrune }, t('snap.pruneDry')),
+              h('button', { type: 'button', className: 'dsh-am-btn dsh-am-btn-quiet', disabled: busy, onClick: doCollect }, busy ? t('snap.collecting') : t('snap.collect')),
+              h('span', { className: 'dsh-am-grow' }),
+              h('span', { className: 'dsh-am-meta' }, t('snap.prunePolicy').replace(/\{(\w+)\}/g, (_, k) => String((info.policy || {})[k] ?? '')))
+            ) : null,
+            !restore && rows.length ? h('div', { className: 'dsh-am-meta' }, t('snap.pruneHint')) : null,
+            plan && plan.dropped ? h('div', { className: 'dsh-am-result' },
+              h('div', null, fill(t('snap.prunePlan'), { n: plan.dropped, size: fmtBytes(plan.freedBytes) })),
+              ...plan.plan.slice(0, 20).map((p, i) => h('div', { key: i, className: 'dsh-am-meta' },
+                `· ${when(p.createdAt)} · ${p.label || p.id} · ${fmtBytes(p.uniqueBytes)}`)),
+              h('div', { className: 'dsh-am-row', style: { marginTop: '8px' } },
+                h('button', { type: 'button', className: 'dsh-am-btn dsh-am-btn-primary', disabled: busy, onClick: doPruneApply },
+                  fill(t('snap.pruneConfirm'), { n: plan.dropped })),
+                h('button', { type: 'button', className: 'dsh-am-btn', disabled: busy, onClick: () => setPlan(null) }, t('import.closePreview')))
+            ) : null,
+
+            !restore ? h('div', { className: 'dsh-am-snap-list' }, rows.map(r => h('div', { className: 'dsh-am-snap', key: r.id },
+              h('div', { className: 'dsh-am-snap-head' },
+                h('b', null, when(r.createdAt)),
+                r.pinned ? h('span', { className: 'dsh-am-tag' }, t('snap.pinnedTag')) : null,
+                h('span', { className: 'dsh-am-grow' }),
+                h('span', { className: 'dsh-am-meta' }, fill(t('snap.items'), { n: r.items }) + ' · ' + fmtBytes(r.bytes))
+              ),
+              r.label ? h('div', { className: 'dsh-am-snap-note' }, r.label) : null,
+              h('div', { className: 'dsh-am-meta' },
+                r.id,
+                r.source && r.source.platform ? ' · ' + fill(t('snap.source'), { platform: r.source.platform, version: r.source.dshVersion || '—' }) : null,
+                ' · ' + fill(t('snap.written'), { size: fmtBytes(r.written) }) + ' · ' + fill(t('snap.unique'), { size: fmtBytes(r.uniqueBytes) })
+              ),
+              h('div', { className: 'dsh-am-row', style: { marginTop: '6px' } },
+                h('button', { type: 'button', className: 'dsh-am-btn dsh-am-btn-quiet', disabled: busy, onClick: () => openRestore(r.id) }, t('snap.restore')),
+                h('button', { type: 'button', className: 'dsh-am-btn dsh-am-btn-quiet', disabled: busy, onClick: () => doVerify(r.id, false) }, t('snap.verify')),
+                h('button', { type: 'button', className: 'dsh-am-btn dsh-am-btn-quiet', disabled: busy, onClick: () => doVerify(r.id, true) }, t('snap.verifyDeepBtn')),
+                h('button', { type: 'button', className: 'dsh-am-btn dsh-am-btn-quiet', disabled: busy, onClick: () => doRename(r.id, r.label) }, t('snap.rename')),
+                h('button', { type: 'button', className: 'dsh-am-btn dsh-am-btn-quiet', disabled: busy, onClick: () => doPin(r.id, !r.pinned) }, r.pinned ? t('snap.unpin') : t('snap.pin')),
+                h('button', { type: 'button', className: 'dsh-am-btn dsh-am-btn-quiet', disabled: busy, onClick: () => doDelete(r.id) }, t('snap.delete'))
+              ),
+              verify && verify.id === r.id ? h('div', { className: verify.ok ? 'dsh-am-note' : 'dsh-am-result' },
+                verify.ok
+                  ? fill(t(verify.deep ? 'snap.verifyOk' : 'snap.verifyOkQuick'), { n: verify.deep ? (verify.checked ?? 0) : (verify.total ?? 0) })
+                  : fill(t('snap.verifyBad'), { n: verify.problems.length, first: verify.problems[0] ? `${verify.problems[0].label || ''} ${verify.problems[0].reason}` : '—' }),
+                h('div', { className: 'dsh-am-meta' }, verify.deep ? null : t('snap.verifyDeep'))
+              ) : null
+            ))) : null,
+
+            restore && preview ? h('div', { className: 'dsh-am-result' },
+              h('h3', { style: { fontSize: '14px', margin: '0 0 8px' } },
+                restoredRow ? `${when(restoredRow.createdAt)}${restoredRow.label ? ' · ' + restoredRow.label : ''}` : restore.id),
+              h('div', { className: 'dsh-am-counts' },
+                h('span', { className: 'dsh-am-count' }, fill(t('import.new'), { n: preview.counts.new })),
+                h('span', { className: 'dsh-am-count' }, fill(t('import.same'), { n: preview.counts.same })),
+                h('span', { className: 'dsh-am-count', 'data-kind': 'conflict' }, fill(t('import.conflict'), { n: preview.counts.conflict })),
+                h('span', { className: 'dsh-am-count', 'data-kind': 'blocked' }, fill(t('import.blocked'), { n: preview.counts.blocked }))
+              ),
+              !restore.result && !ready ? h('p', null, preview.counts.same ? t('import.sameNext') : t('snap.noRestore')) : null,
+              !restore.result ? conflicts.map(c => h('div', { className: 'dsh-am-conflict', key: c.id },
+                h('div', { className: 'dsh-am-conflict-title' }, c.label || c.id),
+                h('div', { className: 'dsh-am-action-col' }, h('b', null, t('import.action') + '：'),
+                  h('button', { type: 'button', className: 'dsh-am-choice', 'data-active': choices[c.id] !== 'incoming', 'aria-pressed': choices[c.id] !== 'incoming', onClick: () => setChoices(prev => ({ ...prev, [c.id]: 'local' })) }, t('import.keepLocal')),
+                  h('button', { type: 'button', className: 'dsh-am-choice', 'data-active': choices[c.id] === 'incoming', 'aria-pressed': choices[c.id] === 'incoming', onClick: () => setChoices(prev => ({ ...prev, [c.id]: 'incoming' })) }, t('import.useIncoming'))
+                ),
+                h('div', { className: 'dsh-am-values' },
+                  h('div', { className: 'dsh-am-value' }, h('b', null, t('import.keepLocal')), String(c.local)),
+                  h('div', { className: 'dsh-am-value' }, h('b', null, t('import.useIncoming')), String(c.incoming))
+                )
+              )) : null,
+              restore.result ? h('div', null,
+                h('div', null, fill(t('import.applied'), { n: restore.result.applied }) + ' · ' + fill(t('import.skipped'), { n: restore.result.skipped })),
+                restore.result.rollbackId ? h('div', { className: 'dsh-am-meta' }, fill(t('import.rollback'), { id: restore.result.rollbackId })) : null,
+                restore.result.safetySnapshot
+                  ? h('div', { className: 'dsh-am-note' },
+                    fill(t('snap.safetyMade'), { n: restore.result.safetySnapshot.items }),
+                    h('div', { className: 'dsh-am-meta' }, t('snap.safetyHint')))
+                  : null,
+                restore.result.restartRequired ? h('div', { className: 'dsh-am-note' }, t('import.restart')) : null,
+                ...(restore.result.issues || []).map((a, i) => h('div', { className: 'dsh-am-import-issue', key: i },
+                  h('b', null, a.label), h('div', null, a.reason)))
+              ) : null,
+              h('div', { className: 'dsh-am-row', style: { marginTop: '8px' } },
+                !restore.result && ready ? h('button', { type: 'button', className: 'dsh-am-btn dsh-am-btn-primary', disabled: busy, onClick: doRestore },
+                  busy ? t('snap.restoring') : t('import.apply')) : null,
+                !restore.result && ready ? h('button', { type: 'button', className: 'dsh-am-btn', disabled: busy, onClick: () => setChoices(Object.fromEntries(conflicts.map(c => [c.id, 'incoming']))) }, t('import.useIncoming')) : null,
+                h('button', { type: 'button', className: 'dsh-am-btn', disabled: busy, onClick: () => { setRestore(null); setChoices({}); } }, t('import.closePreview'))
+              )
+            ) : null,
+
+            busy && progressInfo && progressInfo.phase && progressInfo.phase !== 'idle'
+              ? h('div', { className: 'dsh-am-progress', role: 'status', 'aria-live': 'polite' },
+                h('div', { className: 'dsh-am-meta' }, progressInfo.total > 0
+                  ? fill(t('import.phase.detail'), { label: t('import.phase.' + progressInfo.phase), n: progressInfo.done, total: progressInfo.total })
+                  : t('import.phase.' + progressInfo.phase)),
+                h('div', { className: 'dsh-am-bar', 'aria-hidden': 'true' }, h('i', { style: { width: `${progressInfo.total ? Math.floor(progressInfo.done * 100 / progressInfo.total) : 0}%` } })))
+              : null
+          ) : null,
+
+          Messages({ items: messages, onDismiss: i => setMessages(prev => prev.filter((_, j) => j !== i)) })
+        )
+      );
+    }
+
     function MigrationPage() {
       const api = useApi();
       const t = api.t;
@@ -757,13 +1211,17 @@ window.__ModuleLoader__.load({
         h('p', { className: 'dsh-am-sub' }, t('subtitle')),
         h('div', { className: 'dsh-am-tabs', role: 'tablist' },
           h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'export', className: 'dsh-am-tab', 'data-active': tab === 'export', onClick: () => setTab('export') }, t('tab.export')),
-          h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'import', className: 'dsh-am-tab', 'data-active': tab === 'import', onClick: () => setTab('import') }, t('tab.import'))
+          h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'import', className: 'dsh-am-tab', 'data-active': tab === 'import', onClick: () => setTab('import') }, t('tab.import')),
+          h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'snapshots', className: 'dsh-am-tab', 'data-active': tab === 'snapshots', onClick: () => setTab('snapshots') }, t('tab.snapshots'))
         ),
         h('div', { style: { display: tab === 'export' ? undefined : 'none' } },
           h(ExportPanel, { api, onSwitchTab: setTab })
         ),
         h('div', { className:'dsh-am-import-host', hidden: tab !== 'import' },
           h(ImportPanel, { api })
+        ),
+        h('div', { style: { display: tab === 'snapshots' ? undefined : 'none' } },
+          tab === 'snapshots' ? h(SnapshotPanel, { api }) : null
         )
       );
     }

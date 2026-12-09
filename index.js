@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { makeEngine, MAX_ARCHIVE } from './engine.js'
+import { defaultBackupRoot } from './backup.js'
 
 // Only always-present services are declared statically. Cordis marks a fiber
 // pending when any injected service is missing, so optional services are read
@@ -35,6 +36,36 @@ export function createHandler(engine) {
   if (!p || typeof p !== 'object' || Array.isArray(p)) throw Error('无效请求')
   sweep()
   if (p.action === 'inventory') return engine.inventory()
+  // --- local snapshots ----------------------------------------------------
+  // Listing and verifying are read-only, so they are serviced normally; the
+  // three actions that write or overwrite go through the same queue as import
+  // so a restore can never interleave with an export.
+  if (p.action === 'snapshots') return engine.snapshotList()
+  if (p.action === 'snapshotVerify') { if (typeof p.id !== 'string') throw Error('缺少快照标识'); return engine.snapshotVerify(p.id, { deep: p.deep === true }) }
+  if (p.action === 'snapshotCreate') {
+   if (jobs.size >= LIMIT) throw Error('请先完成或取消其他备份操作')
+   report('snapshot', 0, 0, '正在写入本地快照')
+   try { return await engine.snapshotCreate({ categories: p.categories, itemIds: p.itemIds, label: p.label, sanitize: p.sanitize === true }) }
+   finally { report('idle', 0, 0, '') }
+  }
+  if (p.action === 'snapshotPreview') { if (typeof p.id !== 'string') throw Error('缺少快照标识'); return engine.snapshotPreview(p.id, p.mapping) }
+  if (p.action === 'snapshotPrune') return engine.snapshotPrune(p.policy, p.dryRun !== false)
+  if (p.action === 'snapshotUpdate') {
+   if (typeof p.id !== 'string') throw Error('缺少快照标识')
+   return engine.snapshotUpdate(p.id, { label: p.label, pinned: p.pinned })
+  }
+  if (p.action === 'snapshotDelete') { if (typeof p.id !== 'string') throw Error('缺少快照标识'); return engine.snapshotDelete(p.id) }
+  if (p.action === 'snapshotCollect') return engine.snapshotCollect()
+  if (p.action === 'snapshotRestore') {
+   if (typeof p.id !== 'string') throw Error('缺少快照标识')
+   // A restore overwrites live files, so it needs an explicit go-ahead like an
+   // import. There is deliberately no `trust` flag here: the snapshot was
+   // written on this machine, so the only open question is "do it now".
+   if (p.confirm !== true) throw Error('请确认要恢复这个快照')
+   report('apply', 0, 0, '正在恢复快照')
+   try { return await engine.snapshotRestore(p.id, p.mapping, p.choices, p.allowPlugins === true, (done, total) => report('apply', done, total, '正在恢复快照'), { includeDb: p.includeDb === true }) }
+   finally { report('idle', 0, 0, '') }
+  }
   if (p.action === 'begin') {
    if (!Number.isSafeInteger(p.size) || p.size <= 0 || p.size > MAX_ARCHIVE) throw Error('备份大小必须在 1 字节至 128 MiB 之间')
    return { token: add({ type: 'import', size: p.size, offset: 0, chunks: [] }) }
@@ -139,7 +170,17 @@ export async function apply(ctx) {
   const file=path.join(path.dirname(installDir),'dsh-schedule','lib','index.js')
   scheduleSchema=(await import(pathToFileURL(file).href)).scheduleDomain?.tables?.tasks?.valueSchema
  } catch {}
-  const handler = createHandler(makeEngine(engineCtx, roots, { dshVersion,scheduleSchema }))
+ // Snapshots live outside `$DSH_HOME` on purpose: reinstalling or resetting DSH
+ // is exactly the event they have to survive. `DSH_MIGRATION_BACKUP_DIR`
+ // relocates them without touching code, and `dsh-asset-migration.json` can
+ // switch the whole feature off for people who only want the pack/unpack path.
+ const backupRoot = defaultBackupRoot(home)
+ let backupEnabled = true
+ try {
+  const doc = JSON.parse(readFileSync(path.join(home, 'dsh-asset-migration.json'), 'utf8'))
+  if (doc && doc.snapshots === false) backupEnabled = false
+ } catch {}
+  const handler = createHandler(makeEngine(engineCtx, roots, { dshVersion,scheduleSchema,backupRoot,backupEnabled }))
  ctx.effect(() => {
   const unregister = ctx.connection.fetch.register({
    path: ROUTE,
