@@ -1,6 +1,5 @@
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { SCHEDULE_RUNTIME } from './schedules.js'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
@@ -166,7 +165,7 @@ export async function apply(ctx) {
   dshVersion = manifest.version; installDir = candidate; break
  } catch {}
  let scheduleSchema
- if(dshVersion===SCHEDULE_RUNTIME) try {
+ if(installDir) try {
   const file=path.join(path.dirname(installDir),'dsh-schedule','lib','index.js')
   scheduleSchema=(await import(pathToFileURL(file).href)).scheduleDomain?.tables?.tasks?.valueSchema
  } catch {}

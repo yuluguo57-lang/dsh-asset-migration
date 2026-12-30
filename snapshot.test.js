@@ -169,7 +169,15 @@ test('snapshot size stays far below the source when only a session tail changed'
   const dir = path.join(a.home, 'sessions', project, 'sess-1')
   await fs.mkdir(dir, { recursive: true })
   const big = Buffer.alloc(2 * 1024 * 1024)
-  for (let i = 0; i < big.length; i++) big[i] = (i * 37 + 11) & 0xff
+  // Deterministic but incompressible (xorshift32), so the first snapshot has
+  // to store real data even on runtimes with zstd (Node 22+ / DSH runtime).
+  let x = 0x12345678
+  for (let i = 0; i < big.length; i++) {
+    x ^= x << 13; x >>>= 0
+    x ^= x >>> 17
+    x ^= x << 5; x >>>= 0
+    big[i] = x & 0xff
+  }
   const log = path.join(dir, 'session.v4.jsonl')
   await fs.writeFile(log, big)
 

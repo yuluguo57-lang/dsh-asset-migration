@@ -12,15 +12,33 @@ export function validateWorkspaceAsset(a) {
  if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).length !== 2 || !Object.hasOwn(v,'cwd') || !Object.hasOwn(v,'title') || !validCwd(v.cwd) || !validTitle(v.title) || a.key !== projectKey(v.cwd)) throw Error('工作区登记条目无效')
 }
 
+/**
+ * Resolve a workspace's main directory across DSH versions: 0.4+ keeps it in
+ * the workspace's default environment; older registries carried `w.path`.
+ */
+export function workspaceDirectory(service, w) {
+ if (!w || typeof w !== 'object') return undefined
+ try {
+  const env = service?.environments
+  if (typeof w.defaultEnvironmentId === 'string' && typeof env?.mainDirectory === 'function') {
+   const dir = env.mainDirectory(w.defaultEnvironmentId)
+   if (validCwd(dir)) return dir
+  }
+ } catch {}
+ return validCwd(w.path) ? w.path : undefined
+}
+
 export function scanWorkspaceAssets(ctx) {
  try {
+  const service=registry(ctx)
   const items=[], seen=new Set()
-  for (const w of registry(ctx)?.list() ?? []) {
-   if (!validCwd(w.path) || !validTitle(w.title)) continue
-   const key=projectKey(w.path), identity=key.toLowerCase()
+  for (const w of service?.list() ?? []) {
+   const cwd=workspaceDirectory(service,w)
+   if (!cwd || !validTitle(w.title)) continue
+   const key=projectKey(cwd), identity=key.toLowerCase()
    if (seen.has(identity)) continue
    seen.add(identity)
-   items.push({kind:'virtual',category:'workspaces',key,label:w.title,value:{cwd:w.path,title:w.title}})
+   items.push({kind:'virtual',category:'workspaces',key,label:w.title,value:{cwd,title:w.title}})
   }
   return items
  } catch { return [] }

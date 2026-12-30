@@ -322,7 +322,14 @@ export class SnapshotStore {
     const st = await absent(file)
     if (!st?.isFile()) throw Error(`备份缺少分块 ${id.slice(0, 12)}`)
     const body = await fs.readFile(file)
-    const plain = await unsquash(body)
+    let plain
+    try {
+      plain = await unsquash(body)
+    } catch (e) {
+      // Node 24's native zstd reports corruption in English ("Data corruption
+      // detected"); keep the user-facing verification reason consistent.
+      throw Error(`分块 ${id.slice(0, 12)} 校验失败：${e?.message || e}`)
+    }
     if (sha(plain) !== id) throw Error(`分块 ${id.slice(0, 12)} 校验失败`)
     return plain
   }

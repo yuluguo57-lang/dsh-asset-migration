@@ -2,11 +2,13 @@ import path from 'node:path'
 import { stat } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { projectKey } from './workspace.js'
+import { workspaceDirectory } from './workspace-registry.js'
 
-// DSH 0.2.2-rc.5 only: schedule.create() always arms the task. Insert a validated
-// paused row into the already-open authoritative domain instead. Never open a
-// second domain, patch its backing file, or call create/edit/run as a fallback.
-export const SCHEDULE_RUNTIME = '0.2.2-rc.5'
+// `SCHEDULE_RUNTIME` records the DSH release whose schedule schema this code
+// was last verified against. The actual gate is the schema loaded from the
+// installed `dsh-schedule` package (see index.js), so later releases that keep
+// the same schema keep working without pinning a version here.
+export const SCHEDULE_RUNTIME = '0.4.0-rc.2'
 const get = (ctx,key) => ctx.get?.(key) ?? ctx[key]
 const keys = {
  after:['afterSeconds'], at:[], every:['everySeconds'], daily:['time','timeZone'],
@@ -32,6 +34,18 @@ export function validateScheduleAsset(a) {
  throw Error('自动化任务执行目标无效')
 }
 
+/** Resolve a task's workspace destination to a portable directory path. */
+function workspaceCwd(ctx, workspaceId) {
+ const service=get(ctx,'workspaceRegistry')
+ try {
+  const w=typeof service?.get==='function'
+   ? service.get(workspaceId)
+   : service?.list?.().find?.(x=>x?.id===workspaceId)
+  const dir=workspaceDirectory(service,w)
+  return portablePath(dir)?dir:undefined
+ } catch {return undefined}
+}
+
 export async function scanSchedules(ctx) {
  const service=get(ctx,'schedule')
  if(!service?.catalog)return {items:[],notes:[]}
@@ -43,7 +57,18 @@ export async function scanSchedules(ctx) {
     const {id,kind,title,prompt,scheduledAt,target}=task
     if(!own(keys,kind))throw Error()
     const record={id,kind,title,prompt,scheduledAt,...Object.fromEntries(keys[kind].map(k=>[k,task[k]]))}
-    const dest=target.kind==='session'?{kind:'session',sessionId:target.sessionId}:{kind:target.kind,...(target.kind==='new_once'?{sessionId:target.sessionId}:{}),create:{...target.create}}
+    let dest
+    if(target.kind==='session')dest={kind:'session',sessionId:target.sessionId}
+    else {
+     const create={...target.create}
+     if(own(create,'workspaceId')) {
+      const cwd=workspaceCwd(ctx,create.workspaceId)
+      if(!cwd)throw Error()
+      delete create.workspaceId
+      create.cwd=cwd
+     }
+     dest={kind:target.kind,...(target.kind==='new_once'?{sessionId:target.sessionId}:{}),create}
+    }
     const item={kind:'virtual',category:'schedules',key:id,label:title,value:{record,target:dest}}
     validateScheduleAsset(item); items.push(item)
    } catch { notes.push(`跳过不可移植的自动化任务：${String(task.title??'').slice(0,120)}`) }
@@ -62,7 +87,7 @@ export function mapSchedule(a,mappings) {
 }
 
 export async function scheduleAdapter(ctx,runtime,schema) {
- if(runtime!==SCHEDULE_RUNTIME||typeof schema?.parse!=='function')return null
+ if(typeof schema?.parse!=='function')return null
  const service=get(ctx,'schedule'), storage=get(ctx,'storageDomain')
  if(!service?.catalog||!storage?.get)return null
  try {
@@ -73,10 +98,8 @@ export async function scheduleAdapter(ctx,runtime,schema) {
  } catch {return null}
 }
 
-export function scheduleRow(adapter,a,runtime=SCHEDULE_RUNTIME) {
- if(!adapter) return runtime && runtime!==SCHEDULE_RUNTIME
-  ? {status:'blocked',reasonCode:'schedule-version',reason:`目标 DSH ${runtime} 未通过暂停导入验证（已验证 ${SCHEDULE_RUNTIME}）。`}
-  : {status:'blocked',reasonCode:'schedule-unavailable',reason:'目标 DSH 的暂停导入接口不可用；为防止任务误运行，未导入。'}
+export function scheduleRow(adapter,a) {
+ if(!adapter) return {status:'blocked',reasonCode:'schedule-unavailable',reason:'目标 DSH 的暂停导入接口不可用；为防止任务误运行，未导入。'}
  if(adapter.table.get(a.key)||adapter.table.get(targetKey(a.key)))return {status:'same',reason:'本机已有同标识任务，未覆盖'}
  try {adapter.schema.parse(pausedRow(a))} catch {return {status:'blocked',reasonCode:'schedule-rule',reason:'目标 DSH 无法识别此定时规则'}}
  return {status:'new'}
@@ -99,16 +122,43 @@ export async function scheduleDetails(a,row,ctx,availableSessions) {
  return {id:a.key,title:r.title,status:row.status,zone,rule:r.rrule??r.expression??(r.weekdays?`${r.weekdays.join(', ')} · ${r.time}`:r.time)??(r.everySeconds?`${r.everySeconds}s`:r.scheduledAt),target:t.kind,cwd,sessionId:t.sessionId,preset:t.create?.agentPreset,check:row.reason??check}
 }
 
-function pausedRow(a) {
- const key=targetKey(a.key), now=new Date().toISOString(), target=a.value.target
+function pausedRow(a, target=a.value.target) {
+ const key=targetKey(a.key), now=new Date().toISOString()
  return {record:{...a.value.record,id:key},target,involvedSessionIds:target.kind==='new'?[]:[target.sessionId],status:'paused',createdAt:now,updatedAt:now,deliveryHistory:{records:[],earlierRecordsUnavailable:false,earlierRecordsPruned:false}}
+}
+
+/**
+ * DSH 0.4+ stores a creation destination by kind: a registered workspace is
+ * named by its id, an unregistered directory by its path. Resolve the mapped
+ * portable `cwd` against the local registry so a resumed task keeps its
+ * workspace association.
+ */
+async function storedTarget(ctx,target) {
+ if(target.kind==='session')return target
+ const create={...target.create}
+ if(Object.hasOwn(create,'cwd')) {
+  const cwd=create.cwd
+  const service=get(ctx,'workspaceRegistry')
+  let matches
+  try { matches=typeof service?.findByMainDirectory==='function'?await service.findByMainDirectory(cwd):undefined } catch {}
+  if(matches?.length===1&&typeof matches[0]?.id==='string'&&matches[0].id) create.destination={kind:'workspace',workspaceId:matches[0].id}
+  else create.destination={kind:'directory',cwd}
+  delete create.cwd
+ }
+ return {...target,create}
 }
 
 export async function applySchedule(ctx,adapter,a) {
  validateScheduleAsset(a)
  const decision=scheduleRow(adapter,a)
  if(decision.status!=='new')return {applied:false,warning:decision.reason}
- const row=adapter.schema.parse(pausedRow(a))
+ let row
+ try {
+  row=adapter.schema.parse(pausedRow(a,await storedTarget(ctx,a.value.target)))
+ } catch {
+  // Older runtimes (before the destination model) only accept the legacy cwd form.
+  try { row=adapter.schema.parse(pausedRow(a)) } catch { return {applied:false,warning:'目标 DSH 无法识别此定时规则'} }
+ }
  if(row.status!=='paused')throw Error('暂停状态校验失败')
  // Only these fields cross the durable boundary. Paused is created in one
  // write; no delivery receipts, pending delivery, or input status is accepted.
